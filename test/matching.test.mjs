@@ -83,6 +83,8 @@ test("a bill's Auto sort searches the journal: amounts, dates and accounts can b
 	assert.deepEqual(ids({ amount_max: 13000n }), ["e1", "t7", "e2", "e3"], "a wider amount finds the one with the late fee");
 	assert.deepEqual(ids({ to: "2026-08-31" }).includes("e4"), true, "later dates find the late payment");
 	assert.deepEqual(ids({ accounts: ["5900"] }), ["e2"], "only in the accounts asked for");
+	assert.deepEqual(ids({ any_date: true }).includes("e4"), true, "any date: the amount months later is found");
+	assert.deepEqual(ids({ any_date: true, amount_min: 12500n, amount_max: 12500n }), ["e3"], "a specific amount, any date");
 	const late = searchBillTransactions(bill, { entries, rows }, { ...s, amount_max: 13000n }, "categorizer").find((x) => x.id === 3);
 	assert.deepEqual([late.exact, late.vendor, late.amount_cents, late.account_code], [false, true, 12500n, "5300"]);
 });

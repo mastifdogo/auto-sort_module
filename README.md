@@ -579,15 +579,18 @@ bill's amount in its date window, vendor words in the description raising the sc
 in the bill's view; **Link** counts the bill as paid by that entry and links them (**Unlink** undoes
 it). Everything found is also listed on the **Duplicates** tab, and **Sort now** says how many.
 
-**Auto sort on a bill or receipt: a search, no AI (0.19.0).** **Auto sort** searches the journal,
-and the statement lines not posted yet, for transactions like the bill or receipt and lists them
-under **Similar transactions**, best first (the exact amount, the vendor's name in the description,
+**Match and pay on a bill or receipt: a search, no AI (0.19.0; called Auto sort before 0.36.0).**
+**Match and pay** searches the journal, and the statement lines not posted yet, for transactions
+like the bill or receipt and lists them, best first (the exact amount, the vendor's name in the description,
 the nearest date). It starts from the bill's exact amount and the dates around it (a receipt: 5
 days before to 15 after; a bill: 10 days before to 60 after its due date). Change what it looks for
 and press **Search** again:
 
 - **Amount from / to:** a range, for a payment with a fee, a tip or a discount;
-- **Dated from / to:** up to 800 days;
+- **Dated from / to:** up to 800 days; or tick **Any date** to search every date;
+- **Find a specific amount, any date:** type an amount and press **Find**: every transaction of
+  exactly that amount, whatever its date (the newest 2,000 journal entries, or those of the one
+  account chosen);
 - **In accounts:** only entries with a line on one of the chosen accounts (none chosen: all).
 
 Entries that are reversed, or already linked to another record of this module, are left out; a
@@ -1044,7 +1047,7 @@ All routes are under `/api/v1/m/categorizer` and use your Ledger login.
 | `POST` | `/bills/:id/link-entry {entry_id, split?, partial?}`, `/unlink-entry` | it's already in the journal: count it paid by that entry, or undo. `split: {line_number?, bill_account_code?, lines: [{amount, account_code, memo}]}` splits an entry for more (0.34.0); `partial: true` links an entry for less as a part payment |
 | `GET` | `/bills/:id/entry-split?entry_id=` | the entry about to be linked, what is still to pay, whether the amounts differ and which lines can be split |
 | `POST` | `/bills/:id/link-statement-row {transaction_id}`, `/unlink-statement-row {transaction_id?}` | a bill made with Create bill on a statement (`bill.standin` in `GET /bills/:id`: `mode`, `rows` linked with their entries, `left_cents` still standing in, `candidates`): the payment on the card's or loan's own statement is this bill's. The row is posted as its own entry, Dr that account / Cr accounts payable, and linked to the bill's entry, which isn't changed; a row for part of the amount is fine, one for more than what still stands in is 422. Unlinking reverses the row's entry (one row, or all without `transaction_id`). On Ledger 0.32, and for a bill linked by 0.29.0 (`standin.linked`), the stand-in line is moved to the account and back instead |
-| `POST` | `/bills/:id/auto-sort` | Auto sort for a bill or receipt |
+| `POST` | `/bills/:id/auto-sort` | Match and pay for a bill or receipt (`any_date: true` searches every date) |
 
 Options are Ledger's module settings (`GET`/`PUT /api/v1/modules/categorizer/settings`, admins
 only). Viewers can look but not change anything; Ledger enforces that. Ledger's search bar finds
@@ -1223,6 +1226,9 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.36.0:** The **Auto sort** button on a bill or receipt is now **Match and pay**. Its search
+  has **Any date**, and **Find a specific amount, any date**: every journal entry and unposted
+  statement line of exactly that amount, whatever its date. (Auto sort on a statement is unchanged.)
 - **0.35.1:** **Line items and their taxes must add up to the bill's or receipt's total.** Under
   Line items the page shows "Items … + taxes … = …" against the total as you type, in red when it
   doesn't match. A bill booked by item (own categories, taxes booked apart) is only saved when it

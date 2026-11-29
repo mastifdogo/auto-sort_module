@@ -1223,6 +1223,14 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.35.1:** **Line items and their taxes must add up to the bill's or receipt's total.** Under
+  Line items the page shows "Items … + taxes … = …" against the total as you type, in red when it
+  doesn't match. A bill booked by item (own categories, taxes booked apart) is only saved when it
+  matches: before, whatever the items didn't cover went quietly to the bill's own account as
+  "other charges". Add a tip or a delivery charge as an item of its own. A rounding difference
+  from a store that rounds each line's tax (at most half a cent per item and tax) is allowed and
+  goes on the biggest tax line, so the lines still add up to the total exactly.
+
 - **0.35.0:** **Several taxes on a bill, a receipt or a line item.** The tax picker is now a list
   of check boxes: tick GST and PST (or GST and QST) together. Each tax is worked out on the item's
   amount and booked on its own line, as one tax was; for the whole bill, what the items don't cover

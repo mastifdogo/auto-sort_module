@@ -1757,6 +1757,7 @@
 		const rows = [];
 		const tbody = el("tbody");
 		const taxSum = el("p", { class: "muted small", "aria-live": "polite" });
+		const totalLine = el("p", { class: "small", "aria-live": "polite" });
 		const taxHint = el("p", { class: "small" });
 		let suggested = 0;
 		const showHint = () => { taxHint.textContent = suggested ? `The AI filled in the tax on ${suggested} item${suggested === 1 ? "" : "s"} from the document. Check ${suggested === 1 ? "it" : "them"}, then press Save items: nothing is booked with a tax until you do.` : ""; };
@@ -1766,20 +1767,50 @@
 		// An item's taxes: null (the bill's), "none", or its own list.
 		const taxIdsOf = (v) => (v === null ? whole : v === "none" ? [] : v);
 		// What the chosen taxes come to, as it will be booked (each tax on its items' amounts together).
+		// Grouped as the server books them: by tax, and one without an account by the item's category.
 		const updateTax = () => {
 			const by = new Map();
+			let itemsCents = 0;
+			let priced = 0;
 			for (const r of rows) {
 				const amt = Math.round(Number(r.amount.value.trim().replace(/,/g, "")) * 100);
 				if (!Number.isFinite(amt) || amt <= 0) continue;
+				itemsCents += amt;
+				priced += 1;
 				for (const id of taxIdsOf(r.tax.value)) {
 					const t = taxes.find((x) => x.id === id);
-					if (t) by.set(t.id, { t, base: (by.get(t.id)?.base ?? 0) + amt });
+					if (!t) continue;
+					const key = `${t.id}|${t.account_code ? "" : r.account.value || "-"}`;
+					const g = by.get(key) ?? { t, base: 0, n: 0 };
+					g.base += amt;
+					g.n += 1;
+					by.set(key, g);
 				}
 			}
-			taxSum.textContent = [...by.values()].map(({ t, base }) => {
+			let taxCents = 0;
+			let pairs = 0;
+			taxSum.textContent = [...by.values()].map(({ t, base, n }) => {
 				const tax = Math.round(base * Number(t.rate) / 100);
+				taxCents += tax;
+				pairs += n;
 				return `${taxLabel(t)} on ${money(base)} = ${money(tax)} → ${t.account_code ? accountLabel(t.account_code) : "the item's category"}`;
 			}).join(" · ");
+			// The items with their taxes against the total (the amount above, as typed).
+			const typed = Math.round(Number(($("bd-amount").value || "").trim().replace(/[$,]/g, "")) * 100);
+			const total = $("bd-amount").value.trim() && Number.isFinite(typed) ? typed : b.amount_cents == null ? null : Number(b.amount_cents);
+			totalLine.className = "small";
+			if (!priced) { totalLine.textContent = ""; return; }
+			const sum = itemsCents + taxCents;
+			const said = taxCents ? `Items ${money(itemsCents)} + taxes ${money(taxCents)} = ${money(sum)}` : `Items ${money(sum)}`;
+			if (total == null) { totalLine.textContent = `${said}. Enter the ${what}'s amount above.`; return; }
+			const diff = total - sum;
+			if (diff === 0) { totalLine.textContent = `${said}: matches the ${what}'s total ✓`; totalLine.classList.add("pos"); return; }
+			if (Math.abs(diff) <= Math.ceil(pairs / 2) && pairs > 0) {
+				totalLine.textContent = `${said}; the ${what}'s total is ${money(total)}: ${money(Math.abs(diff))} of rounding (the store rounds each line's tax), booked on the biggest tax line.`;
+				return;
+			}
+			totalLine.textContent = `${said}, but the ${what}'s total is ${money(total)} (${money(Math.abs(diff))} ${diff < 0 ? "over" : "short"}). They must match: change an amount or a tax, or add an item for what's missing (a tip, a delivery charge).`;
+			totalLine.classList.add("bad");
 		};
 		const addRow = (it = {}) => {
 			const r = {
@@ -1807,6 +1838,7 @@
 			accountOptions(r.account, catOptions, { selected: it.account_code ?? null, placeholder: sameAs });
 			withNewAccount(r.account, { type: "expense", currency: b.currency });
 			r.account.disabled = locked;
+			r.account.addEventListener("change", updateTax);
 			r.billable.checked = it.billable === true;
 			const tr = el("tr", {},
 				el("td", {}, el("label", { class: "inline" }, r.billable, " Billable")),
@@ -1818,6 +1850,8 @@
 		};
 		for (const it of items) addRow(it);
 		updateTax();
+		// The total typed above is what the items are checked against.
+		$("bd-amount").oninput = updateTax;
 		showHint();
 		// The same taxes on every line: the usual case. Chosen here, then "Set on all items".
 		const taxAll = taxPicker({ value: whole.length ? null : [], same: whole.length ? whole : null, what, title: "Taxes to set on every item" });
@@ -1863,10 +1897,11 @@
 			el("p", { class: "muted small" }, items.length ? where : `No line items yet. ${where}`),
 			el("p", { class: "muted small" }, locked
 				? "Posted: the items' categories are in the journal and can't change here."
-				: `Each item can have its own category and its own taxes (one or several, e.g. GST and PST); left as they are, items have the category and the taxes chosen above for the whole ${what}. Each tax is added to the item's amount and booked to the tax's account (or with the item, when the tax has none). Items left as "Same as the ${what}", and whatever the items and their taxes don't cover (a tip, tax not chosen here), go to the ${what}'s own category.`),
+				: `Each item can have its own category and its own taxes (one or several, e.g. GST and PST); left as they are, items have the category and the taxes chosen above for the whole ${what}. Each tax is added to the item's amount and booked to the tax's account (or with the item, when the tax has none). Items left as "Same as the ${what}" go to the ${what}'s own category. The items and their taxes must add up to the ${what}'s total: add a tip or a delivery charge as an item of its own.`),
 			taxHint,
 			el("table", { class: "stack" }, tbody),
 			taxSum,
+			totalLine,
 			el("div", { class: "row", style: "margin:0.4rem 0" }, save, b.has_document || b.body_text ? read : "",
 				el("button", { class: "btn", type: "button", onclick: () => addRow() }, "Add an item"), all, taxAll, setAll, manage),
 			taxBox,

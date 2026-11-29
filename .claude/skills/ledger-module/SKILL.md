@@ -616,6 +616,11 @@ Extract data and hand-offs to other modules.
   item schema of `extractBill`/`readItems`) into `suggested_tax_ids`: preselected in the UI only,
   cleared when a person saves the items; never copy it into `tax_ids` by itself. The page's picker
   is `taxPicker()` in ui/index.html (check boxes in a `<details>`, not inside a `<label>`).
+  **Booked by item, items + all their taxes = the bill's total** (0.35.1): `linesFromItems()`
+  answers `{ error, mismatch: true }` otherwise (nothing goes to the rest as "other charges"; a tip
+  is an item). Only a store's per-line rounding is allowed (≤ ⌈item-tax pairs / 2⌉ cents), put on
+  the biggest booked tax line. The whole bill's taxes are "included" only when there are no priced
+  items. The page's Line items show the same sum live (`totalLine`).
 - Line items (`bill_items`, 0.16.0): `extractBill()` also returns `items`
   (`normalizeItem()` in lib/bills.mjs: description ≤ 100, quantity ≤ 4 decimals, unit word,
   `rate_cents`, `amount_cents`), stored at scan, never billable by themselves. A person ticks

@@ -177,15 +177,17 @@ test("line items with their own category: one line each, the rest on the bill's 
 	const bill = { kind: "receipt", amount_cents: 11300n, account_code: "6100" };
 	const item = (description, amount_cents, account_code = null) => ({ description, amount_cents, account_code });
 	assert.deepEqual(linesFromItems(bill, [item("Hammer", 6000n), item("Gas", 3000n)]), { lines: [] }, "no item has its own: the whole receipt is categorized as before");
-	assert.deepEqual(linesFromItems(bill, [item("Hammer", 6000n, "6200"), item("Gas", 3000n, "6300"), item("Screws", 1000n)]).lines, [
+	assert.deepEqual(linesFromItems(bill, [item("Hammer", 6000n, "6200"), item("Gas", 3000n, "6300"), item("Screws", 2300n)]).lines, [
 		{ description: "Hammer", amount: 6000n, account_code: "6200" },
 		{ description: "Gas", amount: 3000n, account_code: "6300" },
-		{ description: "Other items, tax and other charges", amount: 2300n, account_code: "6100" },
+		{ description: "Other items", amount: 2300n, account_code: "6100" },
 	]);
 	assert.deepEqual(linesFromItems(bill, [item("All of it", 11300n, "6200")]).lines, [{ description: "All of it", amount: 11300n, account_code: "6200" }]);
-	assert.match(linesFromItems(bill, [item("Too much", 20000n, "6200")]).error, /more than the receipt's 113\.00/);
+	// The items must add up to the total: what isn't an item is refused, not booked as "the rest".
+	assert.match(linesFromItems(bill, [item("Too much", 20000n, "6200")]).error, /the items add up to 200\.00, not the receipt's total of 113\.00 \(87\.00 over\)/);
+	assert.match(linesFromItems(bill, [item("Hammer", 6000n, "6200"), item("Gas", 3000n)]).error, /add up to 90\.00, not the receipt's total of 113\.00 \(23\.00 short\).*add an item/);
 	assert.match(linesFromItems(bill, [item("No amount", null, "6200")]).error, /needs an amount/);
-	assert.match(linesFromItems({ ...bill, account_code: null }, [item("Hammer", 6000n, "6200")]).error, /own category too/);
+	assert.match(linesFromItems({ ...bill, account_code: null }, [item("Hammer", 6000n, "6200"), item("Gas", 5300n)]).error, /own category too/);
 	assert.match(linesFromItems({ ...bill, amount_cents: null }, [item("Hammer", 6000n, "6200")]).error, /amount/);
 });
 
@@ -223,20 +225,20 @@ test("line items with a tax: one line per tax on its items together, the rest on
 	assert.equal(taxCents(1050n, "5"), 53n, "52.5 rounds half up");
 	const gst = { id: "1", name: "GST 5%", rate: "5", account_code: "1300" };
 	const pst = { id: "2", name: "PST 7%", rate: "7", account_code: null };
-	const bill = { kind: "receipt", amount_cents: 11300n, account_code: "6100" };
+	const bill = { kind: "receipt", amount_cents: 10800n, account_code: "6100" };
 	const item = (description, amount_cents, account_code = null, tax = null) => ({ description, amount_cents, account_code, tax });
 	// A tax with an account, on items left to the receipt: the tax line and the rest.
 	assert.deepEqual(linesFromItems(bill, [item("Hammer", 6000n, null, gst), item("Gas", 4000n, null, gst), item("Bag", 300n)]).lines, [
 		{ description: "GST 5% on 100.00 (2 items)", amount: 500n, account_code: "1300" },
-		{ description: "Other items and other charges", amount: 10800n, account_code: "6100" },
+		{ description: "Other items", amount: 10300n, account_code: "6100" },
 	]);
 	// Rounded once per tax, not per line: 3 × 0.33 at 5% is 0.05, not 3 × 0.02.
-	assert.equal(linesFromItems(bill, [item("a", 33n, null, gst), item("b", 33n, null, gst), item("c", 33n, null, gst)]).lines[0].amount, 5n);
+	assert.equal(linesFromItems({ ...bill, amount_cents: 104n }, [item("a", 33n, null, gst), item("b", 33n, null, gst), item("c", 33n, null, gst)]).lines[0].amount, 5n);
 	// A tax without an account goes with the item's own category, and stays in the rest otherwise.
-	assert.deepEqual(linesFromItems(bill, [item("Hammer", 6000n, "6200", pst), item("Gas", 4000n, null, pst)]).lines, [
+	assert.deepEqual(linesFromItems({ ...bill, amount_cents: 10700n }, [item("Hammer", 6000n, "6200", pst), item("Gas", 4000n, null, pst)]).lines, [
 		{ description: "Hammer", amount: 6000n, account_code: "6200" },
 		{ description: "PST 7% on 60.00 (1 item)", amount: 420n, account_code: "6200" },
-		{ description: "Other items and other charges", amount: 4880n, account_code: "6100" },
+		{ description: "Other items, with their tax", amount: 4280n, account_code: "6100" },
 	]);
 	assert.deepEqual(linesFromItems(bill, [item("Gas", 4000n, null, pst)]), { lines: [] }, "nothing to book apart");
 	// Everything covered: no rest line.
@@ -244,11 +246,11 @@ test("line items with a tax: one line per tax on its items together, the rest on
 		{ description: "All", amount: 10000n, account_code: "6200" },
 		{ description: "GST 5% on 100.00 (1 item)", amount: 500n, account_code: "1300" },
 	]);
-	assert.match(linesFromItems({ ...bill, amount_cents: 10400n }, [item("All", 10000n, "6200", gst)]).error, /and their tax add up to 105\.00, more than/);
+	assert.match(linesFromItems({ ...bill, amount_cents: 10400n }, [item("All", 10000n, "6200", gst)]).error, /the items \(100\.00\) and their taxes \(5\.00\) add up to 105\.00, not the receipt's total of 104\.00 \(1\.00 over\)/);
 	assert.match(linesFromItems(bill, [item("No amount", null, null, gst)]).error, /needs an amount above zero to have a tax/);
 });
 
-test("a tax for the whole bill or receipt: on every item unless the item says otherwise, and included in what no item covers", async () => {
+test("a tax for the whole bill or receipt: on every item unless the item says otherwise; without items, included in the total", async () => {
 	const { linesFromItems } = await import("../lib/bill-routes.mjs");
 	const { includedTaxCents } = await import("../lib/taxes.mjs");
 	assert.equal(includedTaxCents(10500n, "5"), 500n);
@@ -266,17 +268,36 @@ test("a tax for the whole bill or receipt: on every item unless the item says ot
 	assert.deepEqual(linesFromItems({ ...bill, amount_cents: 11221n }, [item("Hammer", 6000n, { account_code: "6200" }), item("Milk", 400n, { no_tax: true }), item("Bag", 300n, { tax: pst }), item("Screws", 4000n)]).lines, [
 		{ description: "Hammer", amount: 6000n, account_code: "6200" },
 		{ description: "GST 5% on 100.00 (2 items)", amount: 500n, account_code: "1300" },
-		{ description: "Other items and other charges", amount: 4721n, account_code: "6100" },
+		{ description: "Other items, with their tax", amount: 4721n, account_code: "6100" },
 	]);
-	// What the items don't cover (a delivery charge of 10.50) includes the tax too.
-	assert.deepEqual(linesFromItems({ ...bill, amount_cents: 11550n }, [item("Hammer", 10000n)]).lines, [
-		{ description: "GST 5% on 100.00 (1 item)", amount: 500n, account_code: "1300" },
-		{ description: "GST 5% included in 10.50", amount: 50n, account_code: "1300" },
-		{ description: "Other items and other charges", amount: 11000n, account_code: "6100" },
+	// A delivery charge of 10.50 the items don't list: refused until it is an item too.
+	assert.match(linesFromItems({ ...bill, amount_cents: 11550n }, [item("Hammer", 10000n)]).error, /add up to 105\.00, not the receipt's total of 115\.50 \(10\.50 short\)/);
+	assert.deepEqual(linesFromItems({ ...bill, amount_cents: 11550n }, [item("Hammer", 10000n), item("Delivery", 1000n)]).lines, [
+		{ description: "GST 5% on 110.00 (2 items)", amount: 550n, account_code: "1300" },
+		{ description: "Other items", amount: 11000n, account_code: "6100" },
 	]);
 	// A whole-bill tax that isn't claimed back books nothing apart.
 	assert.deepEqual(linesFromItems({ ...bill, tax: pst }, [item("Hammer", 6000n)]), { lines: [] });
 	assert.match(linesFromItems({ ...bill, amount_cents: null }, []).error, /enter the receipt's amount/);
+});
+
+test("a store's per-line tax rounding: a cent or so goes on the biggest tax line; more is refused", async () => {
+	const { linesFromItems } = await import("../lib/bill-routes.mjs");
+	const gst = { id: "1", name: "GST", rate: "5", account_code: "1300" };
+	const qst = { id: "3", name: "QST", rate: "9.975", account_code: "1310" };
+	const item = (description, amount_cents) => ({ description, amount_cents, account_code: null, taxes: [], no_tax: false });
+	// Three items of 0.33 with GST: 0.05 on them together, 3 × 0.02 = 0.06 as the store printed it.
+	const bill = { kind: "receipt", amount_cents: 105n, account_code: "6100", taxes: [gst] };
+	assert.deepEqual(linesFromItems(bill, [item("a", 33n), item("b", 33n), item("c", 33n)]).lines, [
+		{ description: "GST 5% on 0.99 (3 items)", amount: 6n, account_code: "1300" },
+		{ description: "Other items", amount: 99n, account_code: "6100" },
+	]);
+	// Two taxes on three items: up to 3 cents either way; the biggest tax (QST) takes it.
+	const two = { ...bill, taxes: [gst, qst], amount_cents: 1000n + 50n + 100n - 2n };
+	const lines = linesFromItems(two, [item("a", 300n), item("b", 300n), item("c", 400n)]).lines;
+	assert.deepEqual(lines.map((l) => l.amount), [50n, 98n, 1000n]);
+	assert.equal(lines.reduce((t, l) => t + l.amount, 0n), two.amount_cents, "the lines add up to the total");
+	assert.match(linesFromItems({ ...two, amount_cents: 1140n }, [item("a", 300n), item("b", 300n), item("c", 400n)]).error, /0\.10 over/);
 });
 
 test("several taxes on one item or on the whole bill: each worked out on the same amount, booked on its own line", async () => {
@@ -296,13 +317,13 @@ test("several taxes on one item or on the whole bill: each worked out on the sam
 	assert.deepEqual(linesFromItems({ kind: "receipt", amount_cents: 11498n, account_code: "6100" }, [item("Chair", 10000n, { taxes: [gst, qst] })]).lines, [
 		{ description: "GST 5% on 100.00 (1 item)", amount: 500n, account_code: "1300" },
 		{ description: "QST 9.975% on 100.00 (1 item)", amount: 998n, account_code: "1310" },
-		{ description: "Other items and other charges", amount: 10000n, account_code: "6100" },
+		{ description: "Other items", amount: 10000n, account_code: "6100" },
 	]);
 	// The whole bill has GST and PST: items have both; PST (not claimed back) stays with the rest.
 	const bill = { kind: "bill", amount_cents: 11200n, account_code: "6100", taxes: [gst, pst] };
 	assert.deepEqual(linesFromItems(bill, [item("Desk", 10000n)]).lines, [
 		{ description: "GST 5% on 100.00 (1 item)", amount: 500n, account_code: "1300" },
-		{ description: "Other items and other charges", amount: 10700n, account_code: "6100" },
+		{ description: "Other items, with their tax", amount: 10700n, account_code: "6100" },
 	]);
 	// No items: both are included in the total, and only GST is booked apart.
 	assert.deepEqual(linesFromItems(bill, []).lines, [
@@ -312,7 +333,7 @@ test("several taxes on one item or on the whole bill: each worked out on the sam
 	// An item's own taxes take the place of the bill's; no_tax means none.
 	assert.deepEqual(linesFromItems({ ...bill, amount_cents: 20998n }, [item("Desk", 10000n, { taxes: [qst] }), item("Book", 10000n, { no_tax: true })]).lines, [
 		{ description: "QST 9.975% on 100.00 (1 item)", amount: 998n, account_code: "1310" },
-		{ description: "Other items and other charges", amount: 20000n, account_code: "6100" },
+		{ description: "Other items", amount: 20000n, account_code: "6100" },
 	]);
 });
 

@@ -189,24 +189,26 @@ test("line items with their own category: one line each, the rest on the bill's 
 	assert.match(linesFromItems({ ...bill, amount_cents: null }, [item("Hammer", 6000n, "6200")]).error, /amount/);
 });
 
-test("the AI proposes a tax per line item, only from the user's taxes", async () => {
+test("the AI proposes taxes per line item (several on one), only from the user's taxes", async () => {
 	const taxes = [{ id: "7", name: "GST", rate: "5" }, { id: "8", name: "PST", rate: "7" }];
 	const items = [
-		{ description: "Hammer", quantity: "1", unit: "", unit_price: "60.00", amount: "60.00", tax: "GST" },
-		{ description: "Milk", quantity: "1", unit: "", unit_price: "4.00", amount: "4.00", tax: "" },
-		{ description: "Bag", quantity: "1", unit: "", unit_price: "3.00", amount: "3.00", tax: "VAT" },
+		{ description: "Hammer", quantity: "1", unit: "", unit_price: "60.00", amount: "60.00", taxes: ["GST", "PST", "gst"] },
+		{ description: "Milk", quantity: "1", unit: "", unit_price: "4.00", amount: "4.00", taxes: [] },
+		{ description: "Bag", quantity: "1", unit: "", unit_price: "3.00", amount: "3.00", taxes: ["VAT"] },
+		{ description: "Nails", quantity: "1", unit: "", unit_price: "2.00", amount: "2.00", tax: "GST" },
 	];
 	let seen = null;
 	const llm = async (req) => { seen = req; return { data: { items } }; };
 	const bill = { kind: "receipt", vendor: "Hardware Co", amount_cents: 7000n, currency: "CAD" };
 	const read = await readItems({ llm, bill, document: { text: "Hammer 60.00 G\nMilk 4.00\nGST 5% 3.00" }, taxes });
-	assert.deepEqual(read.map((it) => it.suggested_tax_id), ["7", null, null], "a name not in the list is no suggestion");
-	assert.deepEqual(seen.schema.properties.items.items.properties.tax.enum, ["GST", "PST", ""]);
+	assert.deepEqual(read.map((it) => it.suggested_tax_ids), [["7", "8"], [], [], ["7"]], "a name not in the list is no suggestion; an answer of one tax is read too");
+	assert.equal(seen.schema.properties.items.items.properties.taxes.type, "array");
+	assert.deepEqual(seen.schema.properties.items.items.properties.taxes.items.enum, ["GST", "PST"]);
 	assert.match(seen.prompt, /GST \| 5%/);
 	// No taxes set up: nothing is asked, nothing is proposed.
 	const plain = await readItems({ llm, bill, document: { text: "x" } });
-	assert.equal(seen.schema.properties.items.items.properties.tax, undefined);
-	assert.ok(!("suggested_tax_id" in plain[0]));
+	assert.equal(seen.schema.properties.items.items.properties.taxes, undefined);
+	assert.ok(!("suggested_tax_ids" in plain[0]));
 	assert.doesNotMatch(seen.prompt, /Taxes \(name/);
 });
 
@@ -275,6 +277,43 @@ test("a tax for the whole bill or receipt: on every item unless the item says ot
 	// A whole-bill tax that isn't claimed back books nothing apart.
 	assert.deepEqual(linesFromItems({ ...bill, tax: pst }, [item("Hammer", 6000n)]), { lines: [] });
 	assert.match(linesFromItems({ ...bill, amount_cents: null }, []).error, /enter the receipt's amount/);
+});
+
+test("several taxes on one item or on the whole bill: each worked out on the same amount, booked on its own line", async () => {
+	const { linesFromItems } = await import("../lib/bill-routes.mjs");
+	const { includedTaxesCents, taxIdsOf } = await import("../lib/taxes.mjs");
+	assert.deepEqual(includedTaxesCents(11200n, ["5", "7"]), [500n, 700n]);
+	assert.deepEqual(includedTaxesCents(11498n, ["5", "9.975"]), [500n, 998n]);
+	assert.deepEqual(taxIdsOf(["1", 2, "1"]), ["1", "2"]);
+	assert.deepEqual(taxIdsOf("3"), ["3"]);
+	assert.deepEqual(taxIdsOf(null), []);
+	assert.equal(taxIdsOf(["x"]), null);
+	const gst = { id: "1", name: "GST", rate: "5", account_code: "1300" };
+	const qst = { id: "3", name: "QST", rate: "9.975", account_code: "1310" };
+	const pst = { id: "2", name: "PST 7%", rate: "7", account_code: null };
+	const item = (description, amount_cents, extra = {}) => ({ description, amount_cents, account_code: null, taxes: [], no_tax: false, ...extra });
+	// An item with GST and QST: one line for each.
+	assert.deepEqual(linesFromItems({ kind: "receipt", amount_cents: 11498n, account_code: "6100" }, [item("Chair", 10000n, { taxes: [gst, qst] })]).lines, [
+		{ description: "GST 5% on 100.00 (1 item)", amount: 500n, account_code: "1300" },
+		{ description: "QST 9.975% on 100.00 (1 item)", amount: 998n, account_code: "1310" },
+		{ description: "Other items and other charges", amount: 10000n, account_code: "6100" },
+	]);
+	// The whole bill has GST and PST: items have both; PST (not claimed back) stays with the rest.
+	const bill = { kind: "bill", amount_cents: 11200n, account_code: "6100", taxes: [gst, pst] };
+	assert.deepEqual(linesFromItems(bill, [item("Desk", 10000n)]).lines, [
+		{ description: "GST 5% on 100.00 (1 item)", amount: 500n, account_code: "1300" },
+		{ description: "Other items and other charges", amount: 10700n, account_code: "6100" },
+	]);
+	// No items: both are included in the total, and only GST is booked apart.
+	assert.deepEqual(linesFromItems(bill, []).lines, [
+		{ description: "GST 5% included in 112.00", amount: 500n, account_code: "1300" },
+		{ description: "The bill without tax", amount: 10700n, account_code: "6100" },
+	]);
+	// An item's own taxes take the place of the bill's; no_tax means none.
+	assert.deepEqual(linesFromItems({ ...bill, amount_cents: 20998n }, [item("Desk", 10000n, { taxes: [qst] }), item("Book", 10000n, { no_tax: true })]).lines, [
+		{ description: "QST 9.975% on 100.00 (1 item)", amount: 998n, account_code: "1310" },
+		{ description: "Other items and other charges", amount: 20000n, account_code: "6100" },
+	]);
 });
 
 test("shareOfLines: payments in parts book every line of the bill exactly once", async () => {

@@ -30,6 +30,7 @@
 	.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 1rem; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 0.75rem 1rem; }
 	label { display: flex; flex-direction: column; gap: 0.25rem; font-weight: 500; }
+	.field { display: flex; flex-direction: column; gap: 0.25rem; font-weight: 500; min-width: 0; }
 	label.inline { flex-direction: row; align-items: center; gap: 0.4rem; font-weight: normal; }
 	input, select { padding: 0.4rem 0.55rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; min-width: 0; }
 	input[type=checkbox] { padding: 0; }
@@ -154,6 +155,18 @@
 		table.review > tbody > tr > td:last-child { flex: 0 0 auto; }
 		table.review input, table.review .cell-date, table.review .cell-desc, table.review .cell-num { min-width: 0; }
 	}
+	.taxpick { position: relative; display: inline-block; max-width: 100%; }
+	.taxpick > summary { list-style: none; display: block; overflow: hidden; text-overflow: ellipsis; max-width: 100%; min-width: 6.5rem; box-sizing: border-box; }
+	.taxpick > summary::-webkit-details-marker { display: none; }
+	.taxpick > summary::after { content: " ▾"; color: var(--muted); }
+	.taxpick.off > summary { opacity: 0.5; cursor: default; }
+	.taxpick-panel { position: absolute; z-index: 20; left: 0; top: calc(100% + 2px); min-width: 12rem; max-width: min(20rem, calc(100vw - 2rem)); display: flex; flex-direction: column; gap: 0.3rem; padding: 0.5rem 0.6rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,0.18); }
+	.taxpick-panel label { font-weight: normal; flex-direction: row; flex-wrap: nowrap; align-items: flex-start; gap: 0.4rem; }
+	.taxpick-panel label > span { min-width: 0; }
+	.taxpick-panel input { width: auto; flex: none; margin: 0.2rem 0 0; padding: 0; }
+	td .taxpick > summary { max-width: 13rem; }
+	.grid .taxpick { display: block; }
+	.grid .taxpick > summary { width: 100%; text-align: left; }
 	.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -1px; }
 	@keyframes spin { to { transform: rotate(360deg); } }
 </style>
@@ -471,7 +484,7 @@
 			<label>Amount <input id="bd-amount" inputmode="decimal" placeholder="0.00"></label>
 			<label>Currency <select id="bd-currency"><option>CAD</option><option>USD</option></select></label>
 			<label>Account <select id="bd-account"></select></label>
-			<label>Tax <select id="bd-tax" title="The tax on the whole bill or receipt. Every line item has it unless you choose another on the item; what the items don't cover is taken as including it."></select></label>
+			<div class="field"><span>Taxes</span><span id="bd-tax-slot"></span></div>
 			<label>Customer <input id="bd-customer" list="customers" maxlength="200" placeholder="(none)"></label>
 			<label class="inline" style="align-self:end"><input type="checkbox" id="bd-billable"> Billable to the customer</label>
 		</form>
@@ -724,6 +737,62 @@
 		return taxes;
 	}
 	const taxLabel = (t) => (/\d\s*%/.test(t.name) ? t.name : `${t.name} ${t.rate}%`);
+	const taxNames = (ids) => ids.map((id) => taxes.find((t) => t.id === id)).filter(Boolean).map(taxLabel).join(" + ");
+	/**
+	 * A tax picker that takes several taxes (GST and PST): a button saying what is chosen, opening a
+	 * list of check boxes. value: [ids], or for an item null (the bill's taxes, `same`) or "none".
+	 * same: the bill's tax ids when an item can have "Same as the bill" (null: it can't).
+	 * → the element, with .value, .set(v), .refresh() (after the list of taxes changed) and .disabled.
+	 */
+	function taxPicker({ value = [], same = null, what = "bill", onchange = () => {}, title = "" } = {}) {
+		const sum = el("summary", { class: "btn", title, "aria-label": "Taxes" });
+		const panel = el("div", { class: "taxpick-panel", role: "group", "aria-label": "Taxes" });
+		const d = el("details", { class: "taxpick" }, sum, panel);
+		let v = value;
+		const own = () => (Array.isArray(v) ? v : []);
+		const text = () => {
+			if (v === null && same?.length) return `Same as the ${what}`;
+			return own().length ? taxNames(own()) || "No tax" : "No tax";
+		};
+		const set = (x, tell = true) => { v = x; render(); if (tell) onchange(v); };
+		const choice = (label, checked, onpick) => {
+			const box = el("input", { type: "radio", name: `taxpick-${pickerId}` });
+			box.checked = checked;
+			box.onchange = onpick;
+			return el("label", { class: "inline" }, box, el("span", {}, label));
+		};
+		const pickerId = ++taxPickers;
+		function render() {
+			sum.textContent = text();
+			sum.title = v === null && same?.length ? `${title ? `${title}. ` : ""}Same as the ${what}: ${taxNames(same)}` : title || text();
+			const rows = [];
+			if (same?.length) {
+				rows.push(choice(`Same as the ${what} (${taxNames(same)})`, v === null, () => set(null)));
+				rows.push(choice("No tax", v === "none" || (Array.isArray(v) && !v.length), () => set("none")));
+			} else rows.push(choice("No tax", !own().length, () => set([])));
+			for (const t of taxes.filter((x) => x.active || own().includes(x.id))) {
+				const box = el("input", { type: "checkbox" });
+				box.checked = own().includes(t.id);
+				box.onchange = () => {
+					const next = box.checked ? [...own(), t.id] : own().filter((id) => id !== t.id);
+					set(next.length ? next : same?.length ? "none" : []);
+				};
+				rows.push(el("label", { class: "inline" }, box, el("span", {}, t.active ? taxLabel(t) : `${taxLabel(t)} (off)`)));
+			}
+			if (taxes.length === 0) rows.push(el("p", { class: "muted small" }, "No taxes yet: add them under Taxes… in Line items."));
+			panel.replaceChildren(...rows);
+		}
+		sum.onclick = (e) => { if (d.disabled) e.preventDefault(); };
+		Object.defineProperty(d, "value", { get: () => v });
+		Object.defineProperty(d, "disabled", { get: () => d.classList.contains("off"), set: (x) => { d.classList.toggle("off", !!x); sum.setAttribute("aria-disabled", x ? "true" : "false"); if (x) d.open = false; } });
+		d.set = (x) => set(x, false);
+		d.refresh = (nextSame = same) => { same = nextSame; render(); };
+		render();
+		return d;
+	}
+	let taxPickers = 0;
+	// An open tax picker closes when you click elsewhere.
+	document.addEventListener("click", (e) => { for (const d of document.querySelectorAll("details.taxpick[open]")) if (!d.contains(e.target)) d.open = false; });
 	function accountLabel(code) {
 		const a = accounts.find((x) => x.code === code);
 		return a ? `${a.code} · ${a.name}` : code;
@@ -1425,6 +1494,7 @@
 	const paidLeft = (b) => (b.paid_cents == null ? "" : `${money(b.paid_cents)} paid${b.left_cents == null ? "" : `, ${money(b.left_cents)} left`}`);
 	let billsList = [];
 	let currentBill = null;
+	let billTaxes = null; // the bill's tax picker
 
 	/** The Bills tab's words for the kind shown (Receipts are already paid; they're matched, not paid). */
 	function setBillLabels() {
@@ -1691,22 +1761,20 @@
 		let suggested = 0;
 		const showHint = () => { taxHint.textContent = suggested ? `The AI filled in the tax on ${suggested} item${suggested === 1 ? "" : "s"} from the document. Check ${suggested === 1 ? "it" : "them"}, then press Save items: nothing is booked with a tax until you do.` : ""; };
 		const taxBox = el("div");
-		// A line's tax: none, one of the taxes in use, or the one it already has (even if turned off).
-		const fillTax = (r) => {
-			const whole = taxes.find((t) => t.id === b.tax_id);
-			r.tax.replaceChildren(el("option", { value: "" }, whole ? `Same as the ${what} (${taxLabel(whole)})` : "No tax"),
-				...(whole ? [el("option", { value: "none" }, "No tax")] : []),
-				...taxes.filter((t) => t.active || t.id === r.taxId).map((t) => el("option", { value: t.id }, t.active ? taxLabel(t) : `${taxLabel(t)} (off)`)));
-			r.tax.value = taxes.some((t) => t.id === r.taxId) ? r.taxId : r.taxId === "none" && whole ? "none" : "";
-		};
+		// The bill's own taxes (what "Same as the bill" means on an item), the ones still known.
+		const whole = (b.tax_ids ?? []).filter((id) => taxes.some((t) => t.id === id));
+		// An item's taxes: null (the bill's), "none", or its own list.
+		const taxIdsOf = (v) => (v === null ? whole : v === "none" ? [] : v);
 		// What the chosen taxes come to, as it will be booked (each tax on its items' amounts together).
 		const updateTax = () => {
 			const by = new Map();
 			for (const r of rows) {
-				const t = r.taxId === "none" ? null : taxes.find((x) => x.id === (r.taxId ?? b.tax_id));
 				const amt = Math.round(Number(r.amount.value.trim().replace(/,/g, "")) * 100);
-				if (!t || !Number.isFinite(amt) || amt <= 0) continue;
-				by.set(t.id, { t, base: (by.get(t.id)?.base ?? 0) + amt });
+				if (!Number.isFinite(amt) || amt <= 0) continue;
+				for (const id of taxIdsOf(r.tax.value)) {
+					const t = taxes.find((x) => x.id === id);
+					if (t) by.set(t.id, { t, base: (by.get(t.id)?.base ?? 0) + amt });
+				}
 			}
 			taxSum.textContent = [...by.values()].map(({ t, base }) => {
 				const tax = Math.round(base * Number(t.rate) / 100);
@@ -1723,14 +1791,16 @@
 				rate: el("input", { value: cents(it.rate_cents), inputmode: "decimal", placeholder: "Rate", style: "width:6rem" }),
 				amount: el("input", { value: cents(it.amount_cents), inputmode: "decimal", placeholder: "Amount", style: "width:6rem" }),
 				account: el("select", { title: "This item's own category (account). Left as it is, the item goes with the rest of the " + what + ".", "aria-label": "Category" }),
-				tax: el("select", { title: "The tax added to this item's amount", "aria-label": "Tax", style: "min-width:6.5rem" }),
 			};
-			// The tax it has, or (not saved yet) the one the AI proposes for it.
-			const proposed = !locked && !it.tax_id && !it.no_tax && it.suggested_tax_id !== b.tax_id && taxes.some((t) => t.active && t.id === it.suggested_tax_id);
-			r.taxId = it.tax_id ?? (proposed ? it.suggested_tax_id : it.no_tax ? "none" : null);
-			if (proposed) { suggested += 1; r.tax.title = "Suggested by the AI from the document: check it. It is saved with Save items."; }
-			fillTax(r);
-			r.tax.onchange = () => { r.taxId = r.tax.value || null; updateTax(); };
+			// The taxes it has, or (not saved yet) the ones the AI proposes for it.
+			const mine = it.tax_ids ?? [];
+			const idea = (it.suggested_tax_ids ?? []).filter((id) => taxes.some((t) => t.active && t.id === id));
+			const sameAsBill = idea.length === whole.length && idea.every((id) => whole.includes(id));
+			const proposed = !locked && !mine.length && !it.no_tax && idea.length > 0 && !sameAsBill;
+			const start = mine.length ? mine : proposed ? idea : it.no_tax && whole.length ? "none" : whole.length ? null : [];
+			r.tax = taxPicker({ value: start, same: whole.length ? whole : null, what, onchange: updateTax,
+				title: proposed ? "Suggested by the AI from the document: check it. It is saved with Save items." : "The taxes added to this item's amount (one or several)" });
+			if (proposed) suggested += 1;
 			r.amount.oninput = updateTax;
 			r.tax.disabled = locked;
 			// Its own category, or the bill's: the whole bill is still categorized in one go above.
@@ -1749,18 +1819,14 @@
 		for (const it of items) addRow(it);
 		updateTax();
 		showHint();
-		// Same tax on every line: the usual case, one click.
-		const taxAll = el("select", { "aria-label": "Tax for all items", title: "Set the same tax on every item" });
-		const fillTaxAll = () => taxAll.replaceChildren(el("option", { value: "-" }, "Tax for all…"), el("option", { value: b.tax_id ? "none" : "" }, "No tax"), ...taxes.filter((t) => t.active).map((t) => el("option", { value: t.id }, taxLabel(t))));
-		fillTaxAll();
+		// The same taxes on every line: the usual case. Chosen here, then "Set on all items".
+		const taxAll = taxPicker({ value: whole.length ? null : [], same: whole.length ? whole : null, what, title: "Taxes to set on every item" });
+		const setAll = el("button", { class: "btn", type: "button", title: "Give every item the taxes chosen to the left" }, "Set on all items");
+		setAll.onclick = () => { for (const r of rows) r.tax.set(Array.isArray(taxAll.value) ? [...taxAll.value] : taxAll.value); updateTax(); };
 		taxAll.disabled = locked;
-		taxAll.onchange = () => {
-			if (taxAll.value !== "-") for (const r of rows) { r.taxId = taxAll.value || null; fillTax(r); }
-			taxAll.value = "-";
-			updateTax();
-		};
+		setAll.disabled = locked;
 		const manage = el("button", { class: "btn", type: "button" }, "Taxes…");
-		manage.onclick = () => (taxBox.childElementCount ? taxBox.replaceChildren() : renderTaxes(taxBox, b, () => { for (const r of rows) fillTax(r); fillTaxAll(); updateTax(); }));
+		manage.onclick = () => (taxBox.childElementCount ? taxBox.replaceChildren() : renderTaxes(taxBox, b, () => { for (const r of rows) r.tax.refresh(); taxAll.refresh(); billTaxes?.refresh(); updateTax(); }));
 		const save = el("button", { class: "btn primary", type: "button" }, "Save items");
 		save.onclick = async () => {
 			save.disabled = true;
@@ -1768,7 +1834,7 @@
 				const out = await api(`/bills/${b.id}/items`, { method: "PUT", body: JSON.stringify({ items: rows.map((r) => ({
 					id: r.id, billable: r.billable.checked, description: r.description.value, quantity: r.quantity.value.trim() || null,
 					unit: r.unit.value.trim(), rate: r.rate.value.trim() || null, amount: r.amount.value.trim() || null,
-					account_code: r.account.value || null, tax_id: r.taxId,
+					account_code: r.account.value || null, tax_ids: Array.isArray(r.tax.value) ? r.tax.value : [], no_tax: r.tax.value === "none",
 				})) }) });
 				const n = out.items.filter((it) => it.billable).length;
 				toast(n && out.rate_items && entry ? `Items saved; ${n} billable on entry #${entry}.` : "Items saved.");
@@ -1797,12 +1863,12 @@
 			el("p", { class: "muted small" }, items.length ? where : `No line items yet. ${where}`),
 			el("p", { class: "muted small" }, locked
 				? "Posted: the items' categories are in the journal and can't change here."
-				: `Each item can have its own category and its own tax; left as they are, items have the category and the tax chosen above for the whole ${what}. A tax is added to the item's amount and booked to the tax's account (or with the item, when the tax has none). Items left as "Same as the ${what}", and whatever the items and their taxes don't cover (a tip, tax not chosen here), go to the ${what}'s own category.`),
+				: `Each item can have its own category and its own taxes (one or several, e.g. GST and PST); left as they are, items have the category and the taxes chosen above for the whole ${what}. Each tax is added to the item's amount and booked to the tax's account (or with the item, when the tax has none). Items left as "Same as the ${what}", and whatever the items and their taxes don't cover (a tip, tax not chosen here), go to the ${what}'s own category.`),
 			taxHint,
 			el("table", { class: "stack" }, tbody),
 			taxSum,
 			el("div", { class: "row", style: "margin:0.4rem 0" }, save, b.has_document || b.body_text ? read : "",
-				el("button", { class: "btn", type: "button", onclick: () => addRow() }, "Add an item"), all, taxAll, manage),
+				el("button", { class: "btn", type: "button", onclick: () => addRow() }, "Add an item"), all, taxAll, setAll, manage),
 			taxBox,
 		);
 	}
@@ -2239,14 +2305,13 @@
 		loadCustomers();
 		accountOptions($("bd-account"), accounts.filter((a) => a.currency === b.currency), { selected: b.account_code, placeholder: "Choose account…" });
 		withNewAccount($("bd-account"), () => ({ type: "expense", currency: $("bd-currency").value }));
-		// The tax on the whole bill: one in use, or the one it has (even if turned off).
-		$("bd-tax").replaceChildren(el("option", { value: "" }, "No tax"),
-			...taxes.filter((t) => t.active || t.id === b.tax_id).map((t) => el("option", { value: t.id }, t.active ? taxLabel(t) : `${taxLabel(t)} (off)`)));
-		$("bd-tax").value = taxes.some((t) => t.id === b.tax_id) ? b.tax_id : "";
+		// The taxes on the whole bill: any of the ones in use, and the ones it has (even if turned off).
+		billTaxes = taxPicker({ value: b.tax_ids ?? [], what: b.kind === "receipt" ? "receipt" : "bill",
+			title: taxes.length === 0 ? "No taxes yet: add them under Taxes… in Line items below" : "The taxes on the whole bill or receipt (one or several, e.g. GST and PST). Every line item has them unless you choose others on the item; what the items don't cover is taken as including them" });
+		$("bd-tax-slot").replaceChildren(billTaxes);
 		const locked = !!b.journal_entry_id;
 		for (const id of ["bd-kind", "bd-date", "bd-amount", "bd-currency", "bd-account"]) $(id).disabled = locked || b.status === "paid";
-		$("bd-tax").disabled = locked || b.status === "paid" || !!b.paid_entry_id || (taxes.length === 0);
-		$("bd-tax").title = taxes.length === 0 ? "No taxes yet: add them under Taxes… in Line items below." : "The tax on the whole bill or receipt. Every line item has it unless you choose another on the item; what the items don't cover is taken as including it.";
+		billTaxes.disabled = locked || b.status === "paid" || !!b.paid_entry_id || (taxes.length === 0);
 		const summary = b.summary && !/[.!?]$/.test(b.summary) ? `${b.summary}.` : b.summary;
 		$("bd-summary").textContent = [summary, b.confidence != null ? `Read with ${Math.round(b.confidence * 100)}% confidence.` : ""].filter(Boolean).join(" ");
 		const open = ["new", "open"].includes(b.status);
@@ -2356,7 +2421,7 @@
 			amount: $("bd-amount").value.trim() || null,
 			currency: $("bd-currency").value,
 			account_code: $("bd-account").value || null,
-			tax_id: $("bd-tax").value || null,
+			tax_ids: billTaxes ? billTaxes.value : [],
 			billable: $("bd-billable").checked,
 			customer_name: $("bd-customer").value.trim(),
 		};
@@ -2368,7 +2433,9 @@
 		const cur = { kind: b.kind, vendor: b.vendor, invoice_number: b.invoice_number, bill_date: b.bill_date, due_date: b.due_date,
 			amount: b.amount_cents == null ? null : (Number(b.amount_cents) / 100).toFixed(2), currency: b.currency, account_code: b.account_code,
 			billable: b.billable, customer_name: b.customer_name };
-		for (const k of Object.keys(f)) if ((f[k] ?? null) !== (cur[k] ?? null) && !(k === "amount" && f[k] && cur[k] && Number(f[k].replace(/[$,]/g, "")) === Number(cur[k]))) out[k] = f[k];
+		const sameTaxes = (x, y) => x.length === y.length && x.every((id) => y.includes(id));
+		if (sameTaxes(f.tax_ids, b.tax_ids ?? [])) delete f.tax_ids; else out.tax_ids = f.tax_ids;
+		for (const k of Object.keys(f)) if (k !== "tax_ids" && (f[k] ?? null) !== (cur[k] ?? null) && !(k === "amount" && f[k] && cur[k] && Number(f[k].replace(/[$,]/g, "")) === Number(cur[k]))) out[k] = f[k];
 		// A customer from the Sales module keeps its reference.
 		if ("customer_name" in out) out.customer_ref = customerRefs.get(out.customer_name.toLowerCase()) ?? "";
 		return out;

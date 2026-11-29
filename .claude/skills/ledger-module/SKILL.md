@@ -602,15 +602,20 @@ Extract data and hand-offs to other modules.
   `transaction_splits`, with `transactions.split_cents` the rest's total (null: not split, any
   rows left are ignored). Posting books the bill's part and each split line. The UI is
   `splitDialog()` (a `<dialog>`; errors show inside it, the toast is behind it).
-- Taxes on line items (0.22.0, `lib/taxes.mjs`, table `taxes`, `bill_items.tax_id`): the module's own
+- Taxes on line items (0.22.0, `lib/taxes.mjs`, table `taxes`, `bill_items.tax_ids`): the module's own
   list (`/taxes` routes; Ledger has none). `linesFromItems()` books one line per tax (rounded once on
   its items together) to the tax's `account_code`, or to the item's category when it has none. Rate
   and account can't change once a line uses the tax (turn it off, add a new one).
-  `bills.tax_id` (0.23.0) is the tax for the whole bill: an item's tax unless it has its own or
-  `no_tax`; what the items don't cover includes it (`includedTaxCents`); `rebook()` rewrites the
-  lines when the bill's amount, account or tax changes. The AI proposes a tax per item
-  (`extractBill`/`readItems` with `taxes`) into `bill_items.suggested_tax_id`: preselected in the
-  UI only, cleared when a person saves the items; never copy it into `tax_id` by itself.
+  **Several taxes** (0.35.0, migration 032): `bills.tax_ids`, `bill_items.tax_ids` and
+  `bill_items.suggested_tax_ids` are `bigint[]` (the single `tax_id` columns are gone; requests may
+  still send `tax_id`, read through `taxIdsOf()`). Each tax is worked out on the same amount
+  (no tax on tax). `bills.tax_ids` are the whole bill's taxes: an item's unless it has its own
+  (non-empty `tax_ids`) or `no_tax`; what the items don't cover includes them all
+  (`includedTaxesCents`); `rebook()` rewrites the lines when the bill's amount, account or taxes
+  change. "Used" counts `= ANY (tax_ids)`. The AI proposes taxes per item (`taxes` array in the
+  item schema of `extractBill`/`readItems`) into `suggested_tax_ids`: preselected in the UI only,
+  cleared when a person saves the items; never copy it into `tax_ids` by itself. The page's picker
+  is `taxPicker()` in ui/index.html (check boxes in a `<details>`, not inside a `<label>`).
 - Line items (`bill_items`, 0.16.0): `extractBill()` also returns `items`
   (`normalizeItem()` in lib/bills.mjs: description ≤ 100, quantity ≤ 4 decimals, unit word,
   `rate_cents`, `amount_cents`), stored at scan, never billable by themselves. A person ticks

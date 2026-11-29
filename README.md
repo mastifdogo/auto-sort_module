@@ -1223,6 +1223,15 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.35.0:** **Several taxes on a bill, a receipt or a line item.** The tax picker is now a list
+  of check boxes: tick GST and PST (or GST and QST) together. Each tax is worked out on the item's
+  amount and booked on its own line, as one tax was; for the whole bill, what the items don't cover
+  is taken as including all of them. On an item, "Same as the bill" and "No tax" are still there,
+  and the tax picker next to "Set on all items" gives every item the same taxes. The AI can propose
+  several taxes per item too. Taxes chosen before stay as they were (migration 032 turns the one
+  tax into a list of one). API: `tax_ids` (a list) on `PATCH /bills/:id` and on each item of
+  `PUT /bills/:id/items` (with `no_tax: true` for none); `tax_id` is still read.
+
 - **0.34.0:** **Linking a bill or receipt to a journal entry for a different amount opens a popup
   that shows the entry.** When the entry is for more, split it there: the line that carries the
   payment is divided into the bill's part and the rest, each with its account (a part can stay

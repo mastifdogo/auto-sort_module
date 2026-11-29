@@ -220,7 +220,7 @@ const ACCOUNT_MAP = new Map(ACCOUNTS.map((a) => [a.code, a]));
 /** books: Ledger 0.31.0's own accounts for customers and vendors (fakeBooks); without, an older Ledger. */
 /** moveLine: Ledger 0.32.0, which can move a posted line (ctx.ledger.moveLine); moves: every move asked for. */
 /** payments: Ledger 0.33.0's linked payments (fakePayments over the same journal and tags): ctx.ledger.linkPayment, unlinkPayment, payments. */
-async function start({ answers = [], tags = fakeTags(), entries = new Map(), settings = {}, accounts = ACCOUNTS, books = null, entities = {}, moveLine = false, moves = [], payments = null, root = null } = {}) {
+async function start({ answers = [], tags = fakeTags(), entries = new Map(), settings = {}, accounts = ACCOUNTS, books = null, entities = {}, moveLine = false, moves = [], payments = null, root = null, reconcile = null } = {}) {
 	const routes = new Map();
 	const posted = [];
 	const related = [];
@@ -285,6 +285,8 @@ async function start({ answers = [], tags = fakeTags(), entries = new Map(), set
 		...(tags ? { tags: tags.api } : {}),
 		// Root mode (Ledger 0.21.1): what the root routes change goes through ctx.root.
 		...(root ? { root } : {}),
+		// Reconciliations (Ledger 0.34.0), for bills paid when the vendor's account is reconciled.
+		...(reconcile ? { reconcile } : {}),
 		// Ledger's list of customers and vendors, with their own accounts on Ledger 0.31.0.
 		...(books ? { entities: { find: async () => null, list: async () => [], ensure: async (name) => ({ id: entities[name] ?? 99, name }), account: async (id, role, currency) => books.own(id, role, currency) } } : {}),
 	};
@@ -1496,4 +1498,91 @@ test("without ctx.ledger.linkPayment (Ledger before 0.33.0) payments and tags ar
 	assert.deepEqual(list.data.map((x) => [x.payment_status, x.paid_cents, x.left_cents, x.payments_from]), [["partially_paid", 3000n, 5550n, "module"]]);
 	const page = await call("GET /bills/:id", { params: { id: "3" } });
 	assert.deepEqual([page.bill.payment_status, page.bill.paid_cents, page.bill.left_cents, page.bill.payments_from], ["partially_paid", 3000n, 5550n, "module"]);
+});
+
+// ---------------------------------------------------------------------------
+// Paid when the vendor's account is reconciled (0.37.0)
+// ---------------------------------------------------------------------------
+
+/** Ledger's reconciliations of accounts, as ctx.reconcile.list / get give them: recs [{ id, account_code, status, statement_date, cleared: [entry ids] }]. */
+function fakeReconciliations(recs = []) {
+	const detail = (r) => ({ reconciliation: { id: r.id, status: r.status, statement_date: r.statement_date, finished_by: r.status === "finished" ? "sam" : null, finished_at: null }, lines: r.cleared.map((e, i) => ({ transaction_id: i + 1, journal_entry_id: e, cleared: true })) });
+	return {
+		recs,
+		api: {
+			list: async (code) => recs.filter((r) => r.account_code === code).map((r) => ({ id: r.id, status: r.status, statement_date: r.statement_date })),
+			get: async (id) => {
+				const r = recs.find((x) => String(x.id) === String(id));
+				if (!r) throw new HttpError(404, "no such reconciliation");
+				return detail(r);
+			},
+		},
+	};
+}
+/** The queries only a bill paid on reconcile makes. */
+const reconcileTable = (bill) => [
+	[/SELECT id FROM mod_categorizer\.bills WHERE pay_on_reconcile/, () => (bill.pay_on_reconcile && bill.journal_entry_id && (["new", "open"].includes(bill.status) || (bill.status === "paid" && bill.paid_reconciliation_id)) ? [{ id: bill.id }] : [])],
+	[/SELECT pay_on_reconcile FROM mod_categorizer\.bills/, () => [{ pay_on_reconcile: !!bill.pay_on_reconcile }]],
+];
+
+test("paid on reconcile: approved to the vendor's own account, a payment row is booked there without paying it; a finished reconciliation that ticks its line pays it, and reopening it makes it unpaid again", async () => {
+	const bill = { ...BILL, due_date: "2999-01-01", pay_on_reconcile: false, paid_reconciliation_id: null };
+	const row = { ...ROW, description: "HYDRO ONE", amount_cents: -8550n, suggested_code: "2000" };
+	const o = ledger33();
+	const rec = fakeReconciliations();
+	const { call, posted } = await start({ answers: [...reconcileTable(bill), ...billPayment(row, bill)], ...o, reconcile: rec.api });
+	let page = await call("GET /bills/:id", { params: { id: "3" } });
+	assert.deepEqual([page.bill.reconcile.available, page.bill.reconcile.why], [true, null], "the option can be turned on");
+	await call("PATCH /bills/:id", { params: { id: "3" }, body: { pay_on_reconcile: true } });
+	assert.equal(bill.pay_on_reconcile, true);
+	await call("POST /bills/:id/approve", { params: { id: "3" } });
+	assert.deepEqual(shape(posted[0]), [["5100", "8550", "0"], ["2000-7", "0", "8550"]], "posted to the vendor's own account");
+	assert.ok(bill.payments_linked_at, "Ledger keeps its status tag");
+	assert.deepEqual(o.tags.kept(100), ["unpaid"]);
+	await assert.rejects(call("POST /bills/:id/link-entry", { params: { id: "3" }, body: { entry_id: 100 } }), (e) => e.status === 409);
+
+	// Its payment from the bank goes to the vendor's account and pays nothing.
+	await call("POST /statements/:id/post", { params: { id: "1" }, body: {} });
+	assert.deepEqual(shape(posted[1]), [["1000", "0", "8550"], ["2000-7", "8550", "0"]]);
+	assert.deepEqual(linkCalls(o.payments), [], "no payment is linked to the bill's entry");
+	assert.equal(bill.status, "open");
+	assert.deepEqual(o.tags.kept(100), ["unpaid"]);
+
+	// A reconciliation in progress, or one that doesn't tick it, pays nothing.
+	rec.recs.push({ id: 41, account_code: "2000-7", status: "open", statement_date: "2026-03-31", cleared: [100, 101] });
+	page = await call("GET /bills/:id", { params: { id: "3" } });
+	assert.equal(bill.status, "open");
+	assert.equal(page.bill.reconcile.account_code, "2000-7");
+	// Finished, with the bill's line ticked: the bill is paid, by the reconciliation.
+	rec.recs[0].status = "finished";
+	page = await call("GET /bills/:id", { params: { id: "3" } });
+	assert.deepEqual([bill.status, String(bill.paid_reconciliation_id), bill.paid_entry_id], ["paid", "41", null]);
+	assert.deepEqual(o.tags.kept(100), ["paid"]);
+	assert.deepEqual([page.bill.reconcile.paid_by.id, page.bill.reconcile.paid_by.href], [41, "/reconcile/41"]);
+	assert.deepEqual(linkCalls(o.payments), []);
+	await assert.rejects(call("PATCH /bills/:id", { params: { id: "3" }, body: { status: "open" } }), (e) => e.status === 409, "reopened by hand while the reconciliation still pays it");
+
+	// Reopened in Ledger: the bill is unpaid again.
+	rec.recs[0].status = "open";
+	await call("GET /bills/:id", { params: { id: "3" } });
+	assert.deepEqual([bill.status, bill.paid_reconciliation_id], ["open", null]);
+	assert.deepEqual(o.tags.kept(100), ["unpaid"]);
+	assert.equal(posted.length, 2, "nothing more was posted");
+});
+
+test("paid on reconcile: only where Ledger has reconciliations, only for a bill, and not with an accounts payable account Ledger doesn't route to vendors", async () => {
+	const bill = { ...BILL, pay_on_reconcile: false, paid_reconciliation_id: null };
+	const o = ledger33();
+	let { call } = await start({ answers: [...reconcileTable(bill), ...billTable(bill)], ...o });
+	const page = await call("GET /bills/:id", { params: { id: "3" } });
+	assert.equal(page.bill.reconcile.available, false);
+	await assert.rejects(call("PATCH /bills/:id", { params: { id: "3" }, body: { pay_on_reconcile: true } }), (e) => e.status === 409);
+	await assert.rejects(call("PATCH /bills/:id", { params: { id: "3" }, body: { pay_on_reconcile: "yes" } }), (e) => e.status === 422);
+
+	const accounts = [...TAGGED(), { code: "2100", name: "Trade creditors", type: "liability", currency: "CAD", is_active: true, kind: null, parent_code: null, entity: null }];
+	const p = ledger33(accounts);
+	({ call } = await start({ answers: [...reconcileTable(bill), ...billTable(bill)], ...p, settings: { ap_account: "2100" }, reconcile: fakeReconciliations().api }));
+	await call("PATCH /bills/:id", { params: { id: "3" }, body: { pay_on_reconcile: true } });
+	await assert.rejects(call("POST /bills/:id/approve", { params: { id: "3" } }), (e) => e.status === 409 && /tagged Accounts payable/.test(e.message));
+	await assert.rejects(call("PATCH /bills/:id", { params: { id: "3" }, body: { kind: "receipt", pay_on_reconcile: true } }), (e) => e.status === 409);
 });

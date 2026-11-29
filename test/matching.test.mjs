@@ -88,3 +88,15 @@ test("a bill's Auto sort searches the journal: amounts, dates and accounts can b
 	const late = searchBillTransactions(bill, { entries, rows }, { ...s, amount_max: 13000n }, "categorizer").find((x) => x.id === 3);
 	assert.deepEqual([late.exact, late.vendor, late.amount_cents, late.account_code], [false, true, 12500n, "5300"]);
 });
+
+test("clearingReconciliation: the finished reconciliation that ticked the bill's line, not one in progress or dated before the entry", async () => {
+	const { clearingReconciliation } = await import("../lib/reconcile-pay.mjs");
+	const details = { 1: { lines: [{ journal_entry_id: 100, cleared: true }] }, 2: { lines: [{ journal_entry_id: 100, cleared: false }] }, 3: { lines: [{ journal_entry_id: 100, cleared: true }] } };
+	const read = [];
+	const get = async (id) => (read.push(id), details[id]);
+	const recs = [{ id: 3, status: "open", statement_date: "2026-05-31" }, { id: 2, status: "finished", statement_date: "2026-04-30" }, { id: 1, status: "finished", statement_date: "2026-03-31" }];
+	assert.equal((await clearingReconciliation(recs, get, 100, "2026-03-01"))?.id, 1);
+	assert.deepEqual(read, [2, 1], "one in progress isn't read");
+	assert.equal(await clearingReconciliation(recs, get, 100, "2026-04-15"), null, "a statement dated before the entry can't have its line");
+	assert.equal(await clearingReconciliation(recs, async () => null, 100), null, "one that can't be read pays nothing");
+});

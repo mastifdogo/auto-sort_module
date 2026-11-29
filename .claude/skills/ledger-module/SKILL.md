@@ -474,6 +474,16 @@ Extract data and hand-offs to other modules.
     PostgreSQL with `fakeVendors()` and `fakeReconcile()` from test/fake-ledger.mjs, and
     `start({ more })` to give ctx `entities` / `reconcile` / `ledgerVersion` before the module
     registers; `staged()` stages a bank statement to convert). Test with and without `reconcile`.
+- **Paid on reconcile** (0.37.0, Ledger 0.34.0, feature-detected in bill-routes.mjs: `reconcileOn` =
+  `tags.paymentsOn`, `tags.ownAccounts` and `ctx.reconcile.list/get`; migration 033,
+  `lib/reconcile-pay.mjs`). `bills.pay_on_reconcile` (a person's choice, `PATCH {pay_on_reconcile}`,
+  bills only, not stand-in bills): approval needs the vendor and the tagged payable account (so the
+  line lands in the vendor's own account), sets `payments_linked_at` but links nothing; `onPosted()`
+  books a matched row to the vendor's account and stops there; `linkBillEntry()` refuses.
+  `settleReconciled()` (from `syncBillTodos()`, `GET /bills`, `GET /bills/:id`) marks it paid when a
+  finished `ctx.reconcile` of that account ticks the entry's line (`paid_reconciliation_id`, tag
+  `paid` as Mark paid does) and open again when that stops being true. Never post for it, and never
+  compute it from payments. Tests: "paid on reconcile" in test/tags.test.mjs (`fakeReconciliations()`).
 - **Linked payments** (0.30.0, Ledger 0.33.0, feature-detected: `tags.paymentsOn` =
   `ctx.ledger.linkPayment`, `unlinkPayment` and `payments` are functions, so `"ledger"` stays
   lower; lib/tags.mjs and lib/bill-routes.mjs, migration 029). The owner's rule: **when a

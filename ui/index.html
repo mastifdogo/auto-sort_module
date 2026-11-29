@@ -487,6 +487,7 @@
 			<div class="field"><span>Taxes</span><span id="bd-tax-slot"></span></div>
 			<label>Customer <input id="bd-customer" list="customers" maxlength="200" placeholder="(none)"></label>
 			<label class="inline" style="align-self:end"><input type="checkbox" id="bd-billable"> Billable to the customer</label>
+			<label class="inline" style="align-self:end" id="bd-por-label" title="Approving posts it to the vendor's own account; it isn't paid by a bank or card payment (that is booked to the vendor's account), only when the vendor's account is reconciled in Ledger and its line is ticked there"><input type="checkbox" id="bd-por"> Paid when the vendor's account is reconciled</label>
 		</form>
 		<datalist id="customers"></datalist>
 		<datalist id="vendors"></datalist>
@@ -509,6 +510,7 @@
 		<p class="muted small" id="bd-ap-note"></p>
 		<h2>Payment</h2>
 		<div id="bd-standin"></div>
+		<div id="bd-reconcile"></div>
 		<div id="bd-payments"></div>
 		<div id="bd-candidates"></div>
 		<div id="bd-splitpay"></div>
@@ -2352,6 +2354,12 @@
 		$("bd-amount").value = b.amount_cents == null ? "" : (Number(b.amount_cents) / 100).toFixed(2);
 		$("bd-currency").value = b.currency;
 		$("bd-billable").checked = !!b.billable;
+		// Paid when the vendor's account is reconciled (0.37.0): bills only; turned off where it can't be.
+		const por = b.reconcile ?? { on: false, available: false };
+		$("bd-por").checked = !!b.pay_on_reconcile;
+		$("bd-por-label").classList.toggle("hidden", b.kind !== "bill" || (!por.available && !b.pay_on_reconcile));
+		$("bd-por").disabled = role === "viewer" || b.status === "ignored" || (b.status === "paid" && !b.pay_on_reconcile) || (!b.pay_on_reconcile && !!por.why);
+		$("bd-por").title = !b.pay_on_reconcile && por.why ? `Can't: ${por.why}` : "";
 		$("bd-customer").value = b.customer_name || "";
 		loadCustomers();
 		accountOptions($("bd-account"), accounts.filter((a) => a.currency === b.currency), { selected: b.account_code, placeholder: "Choose account…" });
@@ -2378,8 +2386,22 @@
 		$("bd-root-unpost").classList.toggle("hidden", !rootMode || !(b.journal_entry_id || b.paid_entry_id));
 		$("bd-ap-note").textContent = b.status === "new" ? `Approving posts this ${b.kind} to accounts payable: the account set under Settings → ${moduleName}, else the one tagged Accounts payable in Ledger${payablesNote}` : "";
 
+		// Paid when the vendor's account is reconciled: what that waits for, or the reconciliation that paid it.
+		const rec = b.reconcile;
+		const acct = rec?.account_code ? accountLabel(rec.account_code) : "the vendor's own account";
+		$("bd-reconcile").replaceChildren(!b.pay_on_reconcile && !rec?.paid_by ? "" : el("p", { class: "small" },
+			el("span", { class: "pill plain", style: "margin-right:6px" }, "Paid on reconcile"),
+			rec?.paid_by
+				? [`Paid by the reconciliation of ${acct}${rec.paid_by.statement_date ? ` to ${rec.paid_by.statement_date}` : ""}${rec.paid_by.finished_by ? `, finished by ${rec.paid_by.finished_by}` : ""}. `,
+					el("a", { href: rec.paid_by.href, target: "_top" }, "Open the reconciliation"),
+					". Reopening it in Ledger, or unticking this bill's line there, makes the bill unpaid again."]
+				: b.journal_entry_id
+					? `Posted to ${acct} (entry #${b.journal_entry_id}). It is paid when that account is reconciled in Ledger and this bill's line is ticked; a bank or card payment matched to it is booked to the account but doesn't pay it.`
+					: `Approving posts it to the vendor's own account. It is then paid when that account is reconciled in Ledger, not by a bank or card payment.`));
+		if (b.pay_on_reconcile && b.status === "new") $("bd-ap-note").textContent = `Approving posts this bill to the vendor's own account under accounts payable (it needs its vendor, and the account tagged Accounts payable in Ledger).`;
+
 		const pay = $("bd-payments");
-		if (payments.length === 0) pay.replaceChildren(el("p", { class: "muted small" }, b.status === "paid" ? (b.paid_entry_id ? `Recorded in journal entry #${b.paid_entry_id}.` : b.paid_by_tag ? `Paid elsewhere: its journal entry${b.journal_entry_id ? ` #${b.journal_entry_id}` : ""} was tagged "paid" in Ledger by ${b.paid_tag_by || "a person"}. ${moduleName} posted nothing for it. Taking the tag off there, or Reopen here, makes it unpaid again.` : "Marked paid by hand.") : "No matching bank transaction yet. It's matched when a statement with the payment is uploaded, or try Match and pay."));
+		if (payments.length === 0) pay.replaceChildren(el("p", { class: "muted small" }, b.status === "paid" ? (b.paid_entry_id ? `Recorded in journal entry #${b.paid_entry_id}.` : b.paid_by_tag ? `Paid elsewhere: its journal entry${b.journal_entry_id ? ` #${b.journal_entry_id}` : ""} was tagged "paid" in Ledger by ${b.paid_tag_by || "a person"}. ${moduleName} posted nothing for it. Taking the tag off there, or Reopen here, makes it unpaid again.` : "Marked paid by hand.") : (b.pay_on_reconcile ? "No payment to the vendor's account posted from a statement yet." : "No matching bank transaction yet. It's matched when a statement with the payment is uploaded, or try Match and pay.")));
 		// What its transactions pay of it together (each one's amount, less what is split off elsewhere).
 		const part = (t) => -BigInt(t.amount_cents) - BigInt(t.split_cents ?? 0);
 		const paidSoFar = payments.reduce((sum, t) => sum + part(t), 0n);
@@ -2475,6 +2497,7 @@
 			tax_ids: billTaxes ? billTaxes.value : [],
 			billable: $("bd-billable").checked,
 			customer_name: $("bd-customer").value.trim(),
+			pay_on_reconcile: $("bd-por").checked,
 		};
 	}
 	function changedFields() {
@@ -2483,7 +2506,7 @@
 		const out = {};
 		const cur = { kind: b.kind, vendor: b.vendor, invoice_number: b.invoice_number, bill_date: b.bill_date, due_date: b.due_date,
 			amount: b.amount_cents == null ? null : (Number(b.amount_cents) / 100).toFixed(2), currency: b.currency, account_code: b.account_code,
-			billable: b.billable, customer_name: b.customer_name };
+			billable: b.billable, customer_name: b.customer_name, pay_on_reconcile: !!b.pay_on_reconcile };
 		const sameTaxes = (x, y) => x.length === y.length && x.every((id) => y.includes(id));
 		if (sameTaxes(f.tax_ids, b.tax_ids ?? [])) delete f.tax_ids; else out.tax_ids = f.tax_ids;
 		for (const k of Object.keys(f)) if (k !== "tax_ids" && (f[k] ?? null) !== (cur[k] ?? null) && !(k === "amount" && f[k] && cur[k] && Number(f[k].replace(/[$,]/g, "")) === Number(cur[k]))) out[k] = f[k];

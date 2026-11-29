@@ -870,6 +870,25 @@ the bill is **paid** once its payments cover it and **partially paid** until the
 one** unlinks a wrong match, **This is the payment** links one by hand, and **Auto sort** asks the
 LLM (see above).
 
+### Paid when the vendor's account is reconciled
+
+For a supplier you keep an account with (you pay their statement, not each invoice), tick
+**Paid when the vendor's account is reconciled** on the bill (0.37.0; Ledger 0.34.0 or newer).
+
+- **Approve** posts it as usual, Dr the bill's account / Cr the vendor's own account under accounts
+  payable. That needs the bill's vendor and the account tagged Accounts payable in Ledger (an
+  account chosen under Settings that isn't tagged keeps the line, so it can't be used).
+- **It stays unpaid** however it is paid from the bank: a statement row matched to it is posted to
+  the vendor's account but isn't linked to the bill as its payment, and it can't be linked to a
+  journal entry that paid it.
+- **It is paid when you finish a reconciliation of the vendor's account in Ledger that ticks its
+  line** (for instance from **Reconcile** on the vendor's statement, see below). The bill shows the
+  reconciliation, and its entry is tagged *paid*. Nothing is posted. If that reconciliation is
+  reopened or deleted, or the line unticked, the bill is unpaid again. Bills are checked when the
+  Bills tab or the bill is opened, after changes, and every hour.
+- **Mark paid** still works. Turning the option off makes it an ordinary bill: the payments posted
+  for it meanwhile are linked to its entry then, and Ledger says what is paid.
+
 ## Vendor statements
 
 A **vendor statement** is a statement of account a supplier sends: a list of their invoices, your
@@ -1025,7 +1044,7 @@ All routes are under `/api/v1/m/categorizer` and use your Ledger login.
 | `POST` | `/match-suggestions/:id/approve`, `/reject` | carry a match out, or turn it down |
 | `GET`/`POST` | `/bills?status=unpaid\|new\|open\|paid\|ignored&kind=bill\|receipt`, `/bills` | list (each with `payment_status`: `unpaid`, `partially_paid` or `paid`, and for an unpaid or partly paid one `paid_cents`, `left_cents` and `payments_from`: `ledger` when read from the payments linked in Ledger, `module` from its own payment rows); add by hand `{vendor, amount, due_date, ...}` |
 | `POST` | `/bills/upload` | `{filename, content_base64}`: a PDF, a picture or an `.eml` (up to about 700 KB; larger files go through `/inbox`) |
-| `GET`/`PATCH`/`DELETE` | `/bills/:id` | one bill with its payments and lines (`payable_account`: where its payable line sits now, `own: true` for the vendor's own account; `payment_status`, `paid_cents`, `left_cents`, `due_cents`, `payments_from` as in the list; `remaining_cents`: what is still to pay after the rows linked to it; each posted payment row has `linked_cents` and `counted`, what Ledger counts of it; `other_payments`: payments linked to its entry in Ledger that aren't its rows); edit fields (incl. `billable`, `customer_name`, `customer_ref`) or `status`; delete |
+| `GET`/`PATCH`/`DELETE` | `/bills/:id` | one bill with its payments and lines (`payable_account`: where its payable line sits now, `own: true` for the vendor's own account; `payment_status`, `paid_cents`, `left_cents`, `due_cents`, `payments_from` as in the list; `remaining_cents`: what is still to pay after the rows linked to it; each posted payment row has `linked_cents` and `counted`, what Ledger counts of it; `other_payments`: payments linked to its entry in Ledger that aren't its rows); `reconcile`: whether it is paid on reconcile, why it can't be, and the reconciliation that paid it; edit fields (incl. `billable`, `customer_name`, `customer_ref`, `pay_on_reconcile`) or `status`; delete |
 | `POST` | `/bills/:id/vendor-statement` | a person says it is a vendor's statement of account, not a bill: it leaves the bills (409 with the reason when it has posted something). Every other `/bills/:id` route answers 409 for a vendor statement; `GET /bills/:id` answers `{bill: {id, kind: "vendor_statement", vendor}}` |
 | `GET` | `/vendor-statements`, `/vendor-statements/:id` | the vendor statements alone (the page lists them through `GET /statements`), each with `reconciliation` read from Ledger (`state`: `none`, `open`, `finished`, `unavailable` on a Ledger without `ctx.reconcile`, `unknown` when Ledger couldn't say; `id`, `href`, `finished_at`, `other_open`; one statement also with `matched`, `unmatched` lines, `not_on_statement`, `difference_cents` while in progress), and `reconcile: {available, reason}`; one statement with its `lines` and `adds_up` |
 | `PATCH` | `/vendor-statements/:id` | `{vendor?, currency?, statement_date?, period_start?, opening_balance?, closing_balance?}` (balances: signed decimals, `""` for not known) |
@@ -1226,6 +1245,10 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.37.0:** **Paid when the vendor's account is reconciled**, an option on a bill: approved, it
+  goes to the vendor's own account and stays unpaid (payments from the bank are booked to that
+  account without paying it) until a finished reconciliation of the vendor's account in Ledger ticks
+  its line. Reopening that reconciliation makes it unpaid again. Migration 033.
 - **0.36.0:** The **Auto sort** button on a bill or receipt is now **Match and pay**. Its search
   has **Any date**, and **Find a specific amount, any date**: every journal entry and unposted
   statement line of exactly that amount, whatever its date. (Auto sort on a statement is unchanged.)

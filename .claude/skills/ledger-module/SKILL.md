@@ -456,6 +456,13 @@ Extract data and hand-offs to other modules.
     again), and the page goes to `r.href` with `window.top.location` (the button is "Reconcile"
     since 0.32.0; the route and what it does are 0.31.0's). Validate before calling:
     Ledger creates the reconciliation before it checks the lines.
+  - **Out of order** (0.36.0): a statement dated before the vendor account's last finished
+    reconciliation makes Ledger (≥ 0.38.0) throw 409 `out_of_order`; the route lets it through
+    with its code, the page's `api()` keeps `code`, and `startReconcile()` in
+    `ui/vendor-statements.js` asks Ledger's own question ("Are you sure this is the right
+    date?…") and posts `{ out_of_order: true }` on yes, which goes to `start` as `out_of_order`
+    (Ledger ≥ 0.39.0). A retry still refused `out_of_order` (an older Ledger ignores the flag)
+    becomes a plain 409 saying to update Ledger or use its Reconcile page, so it isn't asked again.
   - **State is Ledger's**: only `vendor_statements.reconciliation_id` is kept. `stateOf()` reads
     `ctx.reconcile.list(code)` (and `open(code)` for one statement) every time through
     `reconciliationState()`: `none` (also when it was deleted in Ledger), `open`, `finished`

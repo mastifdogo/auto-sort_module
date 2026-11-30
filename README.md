@@ -945,6 +945,12 @@ An account has one reconciliation in progress at a time. If this vendor's accoun
 one, nothing new is started: Auto sort says **a reconciliation of this vendor is already in
 progress** and links to it. Finish or delete that one in Ledger first.
 
+A statement dated **before the vendor's last reconciled statement** (one that turned up late) is
+asked about first, as on Ledger's own Reconcile page: **Are you sure this is the right date?**
+Answer OK and it is reconciled anyway, out of order; Cancel and nothing is started, so you can fix
+the date. This needs Ledger 0.39.0 or later; an older Ledger says so, and its own Reconcile page
+can still start it with the statement's document.
+
 **4. Afterwards** the row and the opened statement show where it stands: **Not started**, **In
 progress** (with **Continue in Ledger**) or **Reconciled on** a date (with **Open the
 reconciliation**). This is read from Ledger each time; Auto sort keeps only the reconciliation's
@@ -1223,6 +1229,10 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.36.0:** **Vendor statements out of order.** Reconciling a vendor statement dated before the
+  vendor's last reconciled one asks **Are you sure this is the right date?**, the same popup as
+  Ledger's Reconcile page, and reconciles it anyway on OK (needs Ledger 0.39.0; an older Ledger
+  says to update or to use its Reconcile page).
 - **0.35.1:** **Line items and their taxes must add up to the bill's or receipt's total.** Under
   Line items the page shows "Items … + taxes … = …" against the total as you type, in red when it
   doesn't match. A bill booked by item (own categories, taxes booked apart) is only saved when it

@@ -7,9 +7,10 @@ import { createHash } from "node:crypto";
 import register from "../server.mjs";
 
 export class HttpError extends Error {
-	constructor(status, message) {
+	constructor(status, message, code) {
 		super(message);
 		this.status = status;
+		if (code) this.code = code;
 	}
 }
 
@@ -193,9 +194,11 @@ export function fakeVendors(chart = []) {
  * book: Map account code → [{ transaction_id, entry_date, amount_cents, description }] in the
  * account's own sign (a vendor's bills positive, payments negative); chart: the accounts.
  * → { api, calls, recs, finish(id, by), remove(id) }: finish and remove are what a person does on
- * Ledger's Reconcile page.
+ * Ledger's Reconcile page. A statement dated before the account's last finished one answers 409
+ * "out_of_order" (Ledger 0.38.0) unless out_of_order is given (0.39.0; outOfOrder: false is a
+ * 0.38.0 that doesn't take it from a module).
  */
-export function fakeReconcile(book = new Map(), chart = []) {
+export function fakeReconcile(book = new Map(), chart = [], { outOfOrder = true } = {}) {
 	const recs = []; // { id, account_code, status, statement_date, statement_balance_cents, document_id, created_by, finished_by, finished_at, reading, cleared: Set }
 	const calls = [];
 	let next = 100;
@@ -229,7 +232,9 @@ export function fakeReconcile(book = new Map(), chart = []) {
 			if (!isDate(o.statement_date)) bad("statement_date must be a date (YYYY-MM-DD)");
 			if (o.statement_balance_cents === undefined) bad("statement_balance_cents is required");
 			const last = recs.filter((r) => r.account_code === o.account_code && r.status === "finished").map((r) => r.statement_date).sort().at(-1);
-			if (last && o.statement_date < last) bad(`statement_date: must not be before the last reconciled statement (${last})`);
+			if (last && o.statement_date < last && !(outOfOrder && o.out_of_order === true)) {
+				throw new HttpError(409, `the statement date ${o.statement_date} is before the last reconciled statement (${last})`, "out_of_order");
+			}
 			const r = { id: ++next, account_code: o.account_code, status: "open", statement_date: o.statement_date, statement_balance_cents: o.statement_balance_cents, document_id: o.document_id ?? null,
 				created_by: user?.username ?? null, created_at: new Date(), finished_by: null, finished_at: null, reading: null, cleared: new Set() };
 			recs.push(r);

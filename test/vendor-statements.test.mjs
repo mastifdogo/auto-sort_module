@@ -146,14 +146,14 @@ const CHART = () => [
  * The module on a scratch database with a Ledger that has vendors' own accounts and (unless
  * `older`) ctx.reconcile. reading: what the AI answers for a document (null: the AI isn't set up).
  */
-async function setup(t, { older = false, reading = READING } = {}) {
+async function setup(t, { older = false, reading = READING, outOfOrder = true } = {}) {
 	const db = await scratchDatabase();
 	if (!db) return t.skip("no PostgreSQL to test with (TEST_DATABASE_URL)"), null;
 	t.after(() => db.end());
 	const chart = CHART();
 	const vendors = fakeVendors(chart);
 	const book = new Map();
-	const reconcile = fakeReconcile(book, chart);
+	const reconcile = fakeReconcile(book, chart, { outOfOrder });
 	const posted = [];
 	const asked = [];
 	const documents = fakeDocuments();
@@ -494,6 +494,35 @@ test("a reconciliation of the vendor already in progress is linked to, not repla
 	assert.notEqual(mine.reconciliation_id, other.reconciliation.id);
 });
 
+test("a statement dated before the vendor's last reconciled one: Ledger's question reaches the page, and it starts once confirmed", async (t) => {
+	const s = await setup(t);
+	if (!s) return;
+	const { id, acc } = await reviewed(s);
+	// April's statement was reconciled first; this one is March's.
+	const april = await s.reconcile.api.start({ account_code: acc.code, statement_date: "2026-04-30", statement_balance_cents: 0 }, { username: "sam" });
+	s.reconcile.finish(april.reconciliation.id);
+	const err = await s.call("POST /vendor-statements/:id/reconcile", { params: { id } }).catch((e) => e);
+	assert.deepEqual([err.status, err.code], [409, "out_of_order"]);
+	assert.match(err.message, /2026-03-31 is before the last reconciled statement \(2026-04-30\)/);
+	assert.deepEqual((await s.db.q(`SELECT reconciliation_id FROM mod_categorizer.vendor_statements WHERE bill_id = $1`, [id])).rows, [{ reconciliation_id: null }]);
+	const r = await s.call("POST /vendor-statements/:id/reconcile", { params: { id }, body: { out_of_order: true } });
+	assert.equal(r.already_open, false);
+	assert.equal(s.reconcile.calls.filter((c) => c[0] === "start").at(-1)[1].out_of_order, true);
+	assert.equal(r.statement.reconciliation.state, "open");
+});
+
+test("out of order on a Ledger that doesn't take it from a module: says to update Ledger or use its Reconcile page", async (t) => {
+	const s = await setup(t, { outOfOrder: false });
+	if (!s) return;
+	const { id, acc } = await reviewed(s);
+	const april = await s.reconcile.api.start({ account_code: acc.code, statement_date: "2026-04-30", statement_balance_cents: 0 });
+	s.reconcile.finish(april.reconciliation.id);
+	const err = await s.call("POST /vendor-statements/:id/reconcile", { params: { id }, body: { out_of_order: true } }).catch((e) => e);
+	assert.equal(err.status, 409);
+	assert.notEqual(err.code, "out_of_order"); // not asked about again
+	assert.match(err.message, /needs Ledger 0\.39\.0 or later/);
+});
+
 test("starting needs a vendor, a date and a balance; the vendor is added to Ledger's list by the person who starts", async (t) => {
 	const s = await setup(t, { reading: { ...READING, vendor: "", bill_date: "", closing_balance: "" } });
 	if (!s) return;
@@ -569,6 +598,9 @@ test("the stand-in for ctx.reconcile: one reconciliation in progress per account
 	rc.finish(r.reconciliation.id);
 	assert.equal(await rc.api.open("2000-1"), null);
 	assert.deepEqual((await rc.api.list("2000-1")).map((x) => x.status), ["finished"]);
-	await assert.rejects(rc.api.start({ account_code: "2000-1", statement_date: "2026-02-28", statement_balance_cents: 0 }), /before the last reconciled statement/);
+	await assert.rejects(rc.api.start({ account_code: "2000-1", statement_date: "2026-02-28", statement_balance_cents: 0 }), { status: 409, code: "out_of_order", message: /before the last reconciled statement/ });
+	const feb = await rc.api.start({ account_code: "2000-1", statement_date: "2026-02-28", statement_balance_cents: 0, out_of_order: true });
+	assert.equal(feb.reconciliation.statement_date, "2026-02-28");
+	rc.finish(feb.reconciliation.id);
 	await assert.rejects(rc.api.start({ account_code: "2000-1", statement_date: "2026-04-30", statement_balance_cents: 0, lines: [{ date: "2026-04-01", amount_cents: 0 }] }), /lines\[0\]/);
 });

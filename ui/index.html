@@ -600,7 +600,7 @@
 			if (!r.ok) {
 				const e = (await r.json().catch(() => ({}))).error;
 				const details = e?.details?.map((d) => (d.field ? `${d.field}: ${d.message}` : d.message)).join("\n");
-				throw new Error(details || e?.message || r.statusText);
+				throw Object.assign(new Error(details || e?.message || r.statusText), { status: r.status, code: e?.code });
 			}
 			return r.status === 204 ? null : r.json();
 		});

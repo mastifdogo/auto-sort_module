@@ -66,11 +66,29 @@ const VendorStatements = (() => {
 		);
 	}
 
+	/**
+	 * Starts the statement's reconciliation in Ledger. A statement dated before the vendor's last
+	 * reconciled one is asked about first, as on Ledger's Reconcile page, and sent again only on yes.
+	 * null: the person said no.
+	 */
+	async function startReconcile(id) {
+		const send = (outOfOrder) => api(`/vendor-statements/${id}/reconcile`, { method: "POST", body: JSON.stringify(outOfOrder ? { out_of_order: true } : {}) });
+		try {
+			return await send(false);
+		} catch (e) {
+			if (e.code !== "out_of_order") throw e;
+			const why = e.message.charAt(0).toUpperCase() + e.message.slice(1);
+			if (!confirm(`Are you sure this is the right date?\n\n${why}. Reconcile it anyway, out of order?`)) return null;
+			return send(true);
+		}
+	}
+
 	/** Reconcile pressed in the list: straight to Ledger; when something is missing, the statement opens and says what. */
 	async function reconcileListed(s, button) {
 		button.disabled = true;
 		try {
-			const r = await api(`/vendor-statements/${s.id}/reconcile`, { method: "POST", body: "{}" });
+			const r = await startReconcile(s.id);
+			if (!r) return;
 			if (r.already_open) return alreadyOpen(r);
 			goLedger(r.href);
 		} catch (e) {
@@ -247,7 +265,8 @@ const VendorStatements = (() => {
 		if (!(await save({ quiet: true }))) return;
 		$("vs-start").disabled = true;
 		try {
-			const r = await api(`/vendor-statements/${current.statement.id}/reconcile`, { method: "POST", body: "{}" });
+			const r = await startReconcile(current.statement.id);
+			if (!r) return;
 			if (r.already_open) return alreadyOpen(r);
 			goLedger(r.href);
 		} catch (e) { fail(e); } finally { if (current) $("vs-start").disabled = !!current.statement.reconciliation?.other_open; }

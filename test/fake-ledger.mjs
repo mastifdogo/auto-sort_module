@@ -195,7 +195,7 @@ export function fakeVendors(chart = []) {
  * account's own sign (a vendor's bills positive, payments negative); chart: the accounts.
  * → { api, calls, recs, finish(id, by), remove(id) }: finish and remove are what a person does on
  * Ledger's Reconcile page. A statement dated before the account's last finished one answers 409
- * "out_of_order" (Ledger 0.38.0) unless out_of_order is given (0.39.0; outOfOrder: false is a
+ * "out_of_order" (Ledger 0.38.0) unless out_of_order is given (0.38.1; outOfOrder: false is a
  * 0.38.0 that doesn't take it from a module).
  */
 export function fakeReconcile(book = new Map(), chart = [], { outOfOrder = true } = {}) {

@@ -520,7 +520,7 @@ test("out of order on a Ledger that doesn't take it from a module: says to updat
 	const err = await s.call("POST /vendor-statements/:id/reconcile", { params: { id }, body: { out_of_order: true } }).catch((e) => e);
 	assert.equal(err.status, 409);
 	assert.notEqual(err.code, "out_of_order"); // not asked about again
-	assert.match(err.message, /needs Ledger 0\.39\.0 or later/);
+	assert.match(err.message, /needs Ledger 0\.38\.1 or later/);
 });
 
 test("starting needs a vendor, a date and a balance; the vendor is added to Ledger's list by the person who starts", async (t) => {

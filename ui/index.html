@@ -2326,7 +2326,9 @@
 	function renderBill(b, payments) {
 		const [cls, text] = BILL_STATUS[b.status] || ["plain", b.status];
 		$("bd-title").textContent = `${b.vendor || "Bill"}${b.invoice_number ? ` #${b.invoice_number}` : ""}`;
-		$("bd-status").replaceChildren(partlyPaid(b) ? el("span", { class: "pill warn", title: b.payments_from === "ledger" ? "From the payments linked to its entry in Ledger" : "" }, `Partially paid · ${paidLeft(b)}`) : el("span", { class: `pill ${cls}` }, billStatusText(b, text)), b.journal_entry_id ? el("span", { class: "pill plain", title: b.payable_account ? `Its payable line is in ${b.payable_account.code} · ${b.payable_account.name}${b.payable_account.own ? " (the vendor's own account under accounts payable)" : ""}` : "" }, ` In payables (entry #${b.journal_entry_id}${b.payable_account?.own ? `, ${b.payable_account.code}` : ""})`) : "", amendedPill(b));
+		$("bd-status").replaceChildren(partlyPaid(b) ? el("span", { class: "pill warn", title: b.payments_from === "ledger" ? "From the payments linked to its entry in Ledger" : "" }, `Partially paid · ${paidLeft(b)}`) : el("span", { class: `pill ${cls}` }, billStatusText(b, text)), b.journal_entry_id ? el("span", { class: "pill plain", title: b.payable_account ? `Its payable line is in ${b.payable_account.code} · ${b.payable_account.name}${b.payable_account.own ? " (the vendor's own account under accounts payable)" : ""}` : "" }, ` In payables (entry #${b.journal_entry_id}${b.payable_account?.own ? `, ${b.payable_account.code}` : ""})`) : "", amendedPill(b),
+			// Entered on Ledger's Bills page (Ledger 0.39.0): its page there, with what is paid and left.
+			b.ledger_bill ? el("a", { class: `pill ${b.ledger_bill.status === "void" ? "warn" : "plain"}`, href: b.ledger_bill.href, target: "_top", title: "Open this bill on Ledger's Bills page" }, ` Ledger bill ${b.ledger_bill.id}${b.ledger_bill.status === "void" ? " (void)" : ""} ↗`) : "");
 		$("bd-error").textContent = b.error || "";
 		$("bd-kind").value = b.kind;
 		$("bd-vendor").value = b.vendor;
@@ -2360,7 +2362,9 @@
 		$("bd-delete").classList.toggle("hidden", locked || b.status === "paid");
 		$("bd-root-delete").classList.toggle("hidden", !rootMode);
 		$("bd-root-unpost").classList.toggle("hidden", !rootMode || !(b.journal_entry_id || b.paid_entry_id));
-		$("bd-ap-note").textContent = b.status === "new" ? `Approving posts this ${b.kind} to accounts payable: the account set under Settings → ${moduleName}, else the one tagged Accounts payable in Ledger${payablesNote}` : "";
+		$("bd-ap-note").textContent = b.status !== "new" ? ""
+			: b.goes_to_ledger ? `Approving enters this bill on Ledger's Bills page: Ledger posts it to the vendor's own account under accounts payable and shows what is paid and left. Payments posted here are linked to it there.`
+			: `Approving posts this ${b.kind} to accounts payable: the account set under Settings → ${moduleName}, else the one tagged Accounts payable in Ledger${payablesNote}${b.ledger_bill_why ? ` It isn't entered on Ledger's Bills page: ${b.ledger_bill_why}.` : ""}`;
 
 		const pay = $("bd-payments");
 		if (payments.length === 0) pay.replaceChildren(el("p", { class: "muted small" }, b.status === "paid" ? (b.paid_entry_id ? `Recorded in journal entry #${b.paid_entry_id}.` : b.paid_by_tag ? `Paid elsewhere: its journal entry${b.journal_entry_id ? ` #${b.journal_entry_id}` : ""} was tagged "paid" in Ledger by ${b.paid_tag_by || "a person"}. ${moduleName} posted nothing for it. Taking the tag off there, or Reopen here, makes it unpaid again.` : "Marked paid by hand.") : "No matching bank transaction yet. It's matched when a statement with the payment is uploaded, or try Auto sort."));

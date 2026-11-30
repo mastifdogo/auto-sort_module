@@ -643,6 +643,20 @@ dates, amount and a suggested account (PDFs need a connection for images that re
 connection for images). Repeats of a bill that's already listed (same vendor and invoice number, or
 same amount and due date) are refused.
 
+**Approved bills go to Ledger's Bills page** (Ledger 0.39.0 and later). Approve enters the bill there
+(`ctx.bills.create`): Ledger posts it (its lines debited, the vendor's own account under accounts
+payable credited), tags it unpaid, files its document as a bill (Documents → Bills, Ledger 0.40.0) and
+shows what is paid and left. The payments posted here from statements are linked to it, so Ledger's
+bill shows them. A bill Ledger already has with the same vendor and number (entered on its Bills page)
+is taken as this one when the amount agrees, and refused (saying which) when it doesn't, so nothing is
+entered twice. Changes go both ways: a vendor, number, date or amount changed here changes Ledger's
+bill (refused once it has payments, as Ledger refuses it); a bill changed or voided on Ledger's Bills
+page is changed here too, and a voided one goes back to Needs review. **Undo approval** voids
+Ledger's bill. The bill's page links to it (**Ledger bill N ↗**). Posted by this module as before:
+receipts, bills made from a statement (the stand-in), bills without a vendor, bills when the accounts
+payable account chosen under Settings isn't the one Ledger tags (the bill's page says why), every bill
+approved before 0.37.0, and everything on a Ledger older than 0.39.0.
+
 **Sort now** (Statements tab) matches bills and receipts, and transfers between your accounts, to the
 statement transactions waiting to be posted, looks for bills and receipts already in the journal,
 and says what it found.
@@ -1229,6 +1243,11 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.37.0:** **Approved bills are entered on Ledger's Bills page** (Ledger 0.39.0): Ledger posts
+  them and keeps what is paid and left; Undo approval voids them there; changes made here or on
+  Ledger's Bills page (and voids there) follow each other. A bill's document is filed as a bill
+  (Documents → Bills) on Ledger 0.40.0. Receipts, statement bills and older Ledgers are posted as
+  before. Migration 033 adds `bills.ledger_bill_id`.
 - **0.36.0:** **Vendor statements out of order.** Reconciling a vendor statement dated before the
   vendor's last reconciled one asks **Are you sure this is the right date?**, the same popup as
   Ledger's Reconcile page, and reconciles it anyway on OK (needs Ledger 0.38.1; an older Ledger

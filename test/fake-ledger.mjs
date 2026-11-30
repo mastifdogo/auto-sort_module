@@ -467,3 +467,110 @@ export async function start({ answers = [], ledger = {}, llm = {}, documents = f
 	};
 	return { call, ctx, documents, storage, sql, dashboard, routes };
 }
+
+/**
+ * ctx.bills as Ledger 0.39.0 has it (backend/src/bills.ts): a bill is one entry (its lines debited,
+ * the vendor's own account credited, made by vendors.account), its number unique per vendor among
+ * bills that aren't void, changes to lines, vendor and date refused once something is paid, void
+ * refused while payments count. onChange listeners hear every change, with the module that made it.
+ * paidCents: Map bill id → cents paid (what linked payments would say). → { api, bills, calls,
+ * paid, byPerson(action, id, change) }: byPerson is what a person does on Ledger's Bills page.
+ */
+export function fakeBills(vendors, chart = []) {
+	const bills = [];
+	const calls = [];
+	const listeners = [];
+	const paid = new Map();
+	let nextEntry = 900;
+	const view = (b) => {
+		const total = b.lines.reduce((t, l) => t + BigInt(l.amount_cents), 0n);
+		const p = paid.get(b.id) ?? 0n;
+		const status = b.void ? "void" : p >= total ? "paid" : p > 0n ? "partially_paid" : "open";
+		return {
+			id: b.id, vendor: { id: b.entity_id, name: vendors.entities.find((e) => e.id === b.entity_id)?.name ?? "" }, number: b.number, bill_date: b.bill_date, due_date: b.due_date ?? null,
+			currency: b.currency, description: b.description, total_cents: total, paid_cents: p, left_cents: status === "void" || p >= total ? 0n : total - p, status, overdue: false,
+			entry_id: b.entry_id, void_entry_id: b.void ? b.entry_id + 1000 : null, voided_by: b.voided_by ?? null, document_id: b.document_id ?? null, module_id: b.module_id,
+			lines: b.lines.map((l, i) => ({ line_number: i + 1, account_code: l.account_code, account_name: chart.find((a) => a.code === l.account_code)?.name ?? "", amount_cents: BigInt(l.amount_cents), memo: l.memo ?? "" })),
+			payments: [], href: `/bills/${b.id}`,
+		};
+	};
+	const must = (id) => {
+		const b = bills.find((x) => x.id === Number(id));
+		if (!b) throw new HttpError(404, "Not found");
+		return b;
+	};
+	const checkLines = (lines) => {
+		if (!Array.isArray(lines) || lines.length === 0) throw new HttpError(422, "give at least one line");
+		for (const l of lines) {
+			const a = chart.find((x) => x.code === l.account_code);
+			if (!a) throw new HttpError(422, `account ${l.account_code} does not exist`);
+			if (a.entity || a.kind === "payable") throw new HttpError(422, "choose what the bill is for, not accounts payable or someone's own account");
+		}
+	};
+	const announce = async (change) => {
+		for (const fn of listeners) await fn(change);
+	};
+	const numberFree = (entity_id, number, except = null) => {
+		const dup = number && bills.find((x) => !x.void && x.entity_id === entity_id && x.number.toLowerCase() === number.toLowerCase() && x.id !== except);
+		if (dup) throw new HttpError(409, `this vendor already has a bill numbered "${number}" (bill ${dup.id})`);
+	};
+	const by = (module_id) => ({
+		create: async (input, user) => {
+			calls.push(["create", input, user?.username ?? null]);
+			checkLines(input.lines);
+			await vendors.api.get(input.entity_id);
+			if (input.due_date && input.due_date < input.bill_date) throw new HttpError(422, "due_date must not be before the bill date");
+			numberFree(input.entity_id, input.number ?? "");
+			await vendors.api.account(input.entity_id, "vendor", input.currency ?? "CAD");
+			const b = { ...input, id: bills.length + 1, number: input.number ?? "", currency: input.currency ?? "CAD", entry_id: ++nextEntry, module_id, lines: input.lines.map((l) => ({ ...l, amount_cents: BigInt(l.amount_cents) })) };
+			bills.push(b);
+			await announce({ bill_id: b.id, action: "created", entry_id: b.entry_id, module_id });
+			return view(b);
+		},
+		get: async (id) => view(must(id)),
+		list: async ({ entity_id, q, status = "all" } = {}) =>
+			bills.map(view).filter((b) => (!entity_id || b.vendor.id === Number(entity_id)) && (!q || b.number.toLowerCase().includes(String(q).toLowerCase())) && (status === "all" || b.status === status)),
+		update: async (id, change, user) => {
+			calls.push(["update", Number(id), change, user?.username ?? null]);
+			const b = must(id);
+			if (b.void) throw new HttpError(409, `bill ${id} is void`);
+			const vendorChanges = change.entity_id !== undefined && change.entity_id !== b.entity_id;
+			if ((change.lines || vendorChanges || (change.bill_date && change.bill_date !== b.bill_date)) && (paid.get(b.id) ?? 0n) > 0n) throw new HttpError(409, `bill ${id} has payments`);
+			if (change.lines) checkLines(change.lines);
+			if (change.number !== undefined || vendorChanges) numberFree(change.entity_id ?? b.entity_id, change.number ?? b.number, b.id);
+			// Lines added or taken away, or another vendor: Ledger posts the entry again.
+			if (vendorChanges || (change.lines && change.lines.length !== b.lines.length)) b.entry_id = ++nextEntry;
+			for (const k of ["entity_id", "number", "bill_date", "due_date", "description", "memo", "document_id"]) if (change[k] !== undefined) b[k] = change[k];
+			if (change.lines) b.lines = change.lines.map((l) => ({ ...l, amount_cents: BigInt(l.amount_cents) }));
+			await announce({ bill_id: b.id, action: "updated", entry_id: b.entry_id, module_id });
+			return view(b);
+		},
+		void: async (id, opts = {}, user) => {
+			calls.push(["void", Number(id), opts, user?.username ?? null]);
+			const b = must(id);
+			if (b.void) throw new HttpError(409, `bill ${id} is already void`);
+			if ((paid.get(b.id) ?? 0n) > 0n) throw new HttpError(409, `bill ${id} has payments`);
+			Object.assign(b, { void: true, voided_by: user?.username ?? null });
+			await announce({ bill_id: b.id, action: "voided", entry_id: b.entry_id + 1000, module_id });
+			return view(b);
+		},
+		pay: async () => {
+			throw new HttpError(501, "not in the stand-in");
+		},
+		removePayment: async () => {
+			throw new HttpError(501, "not in the stand-in");
+		},
+		onChange: (fn) => void listeners.push(fn),
+	});
+	const person = by(null);
+	return {
+		api: by("categorizer"),
+		bills,
+		calls,
+		paid,
+		/** A person on Ledger's Bills page: "update" (id, change) or "void" (id). */
+		byPerson: (action, id, change = {}) => (action === "void" ? person.void(id, change, { username: "sam" }) : person[action](id, change, { username: "sam" })),
+		/** A bill a person entered on Ledger's Bills page. */
+		entered: (input) => person.create(input, { username: "sam" }),
+	};
+}

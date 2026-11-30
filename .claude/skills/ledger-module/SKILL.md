@@ -378,6 +378,25 @@ Extract data and hand-offs to other modules.
   - The stand-in for tests is `fakeBooks()` + `fakeTags(entries, books)` in
     test/tags.test.mjs (routing on post, tags read from accounts, set/remove moving lines);
     test both with and without it.
+- **Bills in Ledger** (0.37.0, Ledger 0.39.0, feature-detected: `ledgerBillsOn(ctx)` =
+  `ctx.bills.create/get` are functions, so `"ledger"` stays lower; `lib/ledger-bills.mjs` pure
+  helpers, the routes in lib/bill-routes.mjs, migration 033). The owner's rule: **a bill, once
+  approved, is sent to Ledger's Bills page.** `approveBill()` calls `enterLedgerBill()` when
+  `ledgerBillWhy()` is `""` (kind `bill`, not a stand-in, a vendor entity, and the payable account is
+  the one tagged `kind: "payable"`): `ctx.bills.create(ledgerBillInput(…))` with `ledgerLines()` (the
+  split lines, else one line), never `createJournalEntry`. A Ledger bill with the same vendor and
+  number (`sameNumber()`) is adopted when total and currency agree, else 409. `bills.ledger_bill_id`
+  and `journal_entry_id` = the bill's `entry_id` (which changes when Ledger posts it again: always
+  read it back). Payments keep going through `tags.linkPayment` on that entry (the same links Ledger's
+  bill counts). Undo approval → `ctx.bills.void`. PATCH: `ledgerEditable()` refuses (409) changes to
+  amount, account, taxes, vendor or date once Ledger's bill has payments, then `updateLedgerBill()`
+  (`ctx.bills.update`; a failure is written to `bills.error`, not thrown); `tags.vendorChanged` is
+  skipped for such a bill. `ctx.bills.onChange` (other modules' and people's changes only):
+  `voided` → `ledgerBillVoided()` (back to `new`, with a note), `updated` → `ledgerBillUpdated()`
+  (entry id, number, dates, vendor, amount, lines). `GET /bills/:id` gives `ledger_bill` (href to
+  `/bills/<id>`), `goes_to_ledger`, `ledger_bill_why`. Bills' documents are kind `bill` on Ledger ≥
+  0.40.0 (`billDocumentKind()`, `documentKind()` in lib/files.mjs), `invoice` before. Tests:
+  test/ledger-bills.test.mjs with `fakeBills()` from test/fake-ledger.mjs.
 - **Vendor statements** (0.31.0, Ledger 0.34.0, feature-detected: `ctx.reconcile.start/open/list`
   and `ctx.entities.account` are functions, so `"ledger"` stays lower; `lib/vendor-statements.mjs`
   pure helpers, `lib/vendor-statement-routes.mjs` routes, `ui/vendor-statements.js` their part of

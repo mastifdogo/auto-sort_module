@@ -661,7 +661,8 @@ export default async function register(ctx) {
 		// statement_bill_links: how the payment on that account's statement is linked to such a bill: "entry" (the
 		// row is posted as its own entry and linked; Ledger 0.33.0) or "move" (the stand-in line is moved; 0.32.x).
 		// linked_payments: payments are linked to bills' entries in Ledger, which keeps unpaid / partially_paid / paid.
-		const payables = { own_accounts: tags.ownAccounts, kept_in_chosen: tags.ownAccounts && chosen !== "" && chart.find((a) => a.code === chosen)?.kind !== "payable", statement_bills: bills.standinOn ? "standin" : "clearing", statement_bill_links: bills.standinOn ? bills.standinMode : null, linked_payments: tags.paymentsOn };
+		// ledger_bills: approved bills are entered on Ledger's Bills page (Ledger 0.39.0, ctx.bills).
+		const payables = { own_accounts: tags.ownAccounts, kept_in_chosen: tags.ownAccounts && chosen !== "" && chart.find((a) => a.code === chosen)?.kind !== "payable", statement_bills: bills.standinOn ? "standin" : "clearing", statement_bill_links: bills.standinOn ? bills.standinMode : null, linked_payments: tags.paymentsOn, ledger_bills: bills.ledgerBills };
 		// None chosen: the accounts Ledger has tagged "Accounts payable" are used (Ledger 0.30.0).
 		if (!chosen) ap_account = chart.filter((a) => a.kind === "payable").map((a) => a.code).join(", ");
 		// Organizations (separate books): which one this request works in; the full list only for admins.

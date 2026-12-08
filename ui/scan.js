@@ -243,6 +243,9 @@ const Scan = (() => {
 		const duplex = el("input", { type: "checkbox" });
 		const duplexLabel = el("label", { class: "inline" }, duplex, "Both sides");
 		const name = el("input", { type: "text", maxlength: "255", placeholder: "File name (optional)", style: "flex:1;min-width:10rem" });
+		const toDw = el("input", { type: "checkbox" });
+		const toDwLabel = el("label", { class: "inline hidden", title: "For a letter, a warranty, a form: anything that isn't a bill, receipt or statement" }, toDw, "Not for the books: send it to DocWiki only, keep no copy in Ledger");
+		Inbox.checkDocwiki().then((d) => toDwLabel.classList.toggle("hidden", !d.available));
 		const syncSource = () => {
 			const src = s.sources.find((x) => x.id === source.value);
 			const list = src.resolutions.length ? src.resolutions.filter((r) => r <= 600) : [150, 300];
@@ -258,7 +261,7 @@ const Scan = (() => {
 			go.disabled = true;
 			msg.textContent = "Starting…";
 			try {
-				let job = await api("/scans", { method: "POST", body: JSON.stringify({ source: source.value, color: color.value, resolution: Number(res.value), duplex: !duplexLabel.classList.contains("hidden") && duplex.checked, ...(name.value.trim() ? { name: name.value.trim() } : {}) }) });
+				let job = await api("/scans", { method: "POST", body: JSON.stringify({ source: source.value, color: color.value, resolution: Number(res.value), duplex: !duplexLabel.classList.contains("hidden") && duplex.checked, ...(name.value.trim() ? { name: name.value.trim() } : {}), ...(toDw.checked ? { to: "docwiki" } : {}) }) });
 				while (job.status === "scanning") {
 					msg.textContent = job.pages ? `Scanning… ${job.pages} page${job.pages === 1 ? "" : "s"}` : "Scanning…";
 					await new Promise((r) => setTimeout(r, 1500));
@@ -267,7 +270,12 @@ const Scan = (() => {
 				if (job.status === "error") throw new Error(job.error);
 				msg.textContent = "";
 				name.value = "";
-				toast(`Scanned: ${job.file_name}${job.pages > 1 ? ` (${job.pages} pages)` : ""}.`);
+				if (job.docwiki) {
+					toast(`Scanned ${job.file_name}${job.pages > 1 ? ` (${job.pages} pages)` : ""} and sent it to DocWiki${job.docwiki.duplicate ? " (it was there already)" : ""}. Nothing was kept in Ledger.`);
+					return;
+				}
+				if (job.docwiki_error) toast(`Scanned ${job.file_name}, but ${job.docwiki_error}. It was kept in the inbox instead.`, true);
+				else toast(`Scanned: ${job.file_name}${job.pages > 1 ? ` (${job.pages} pages)` : ""}.`);
 				if (job.file_id) Inbox.show(job.file_id); // its Send panel: a bill, a receipt, Extract data, another module
 				else goTab("inbox");
 			} catch (e) { msg.textContent = ""; fail(e); } finally { go.disabled = false; }
@@ -276,6 +284,7 @@ const Scan = (() => {
 			el("div", {}, el("strong", {}, s.name), el("span", { class: "muted" }, ` · ${s.state === "Idle" || !s.state ? "ready" : s.state.toLowerCase()}${s.adf === "ScannerAdfLoaded" ? " · paper in the feeder" : ""}`)),
 			el("div", { class: "row", style: "margin-top:0.5rem" }, source, color, res, duplexLabel),
 			el("div", { class: "row", style: "margin-top:0.5rem" }, name),
+			el("div", { class: "row", style: "margin-top:0.4rem" }, toDwLabel),
 			el("div", { class: "row", style: "margin-top:0.6rem" }, go, msg, el("span", { class: "spacer" }), s.admin ? el("button", { class: "btn", onclick: (e) => { e.target.replaceWith(setupScanner()); } }, "Change scanner") : null),
 		].filter(Boolean));
 	}
@@ -323,10 +332,26 @@ const Scan = (() => {
 				const note = `Scanned with a phone camera (${pages.length} page${pages.length === 1 ? "" : "s"})${extra ? `: ${extra}` : ""}`.slice(0, 1000);
 				const f = await Inbox.uploadBytes(name.slice(-255), "application/pdf", pdf, "camera", { note });
 				$("scan-clear").onclick();
+				if ($("scan-docwiki").checked) {
+					// Not for the books: on to DocWiki, and out of the inbox and Ledger. If DocWiki can't take it, it stays in the inbox.
+					try {
+						const r = await Inbox.toDocwiki(f);
+						$("scan-docwiki").checked = false;
+						toast(`Sent ${f.name} to DocWiki${r.docwiki.duplicate ? " (it was there already)" : ""}. Nothing was kept in Ledger.`);
+						return;
+					} catch (e) {
+						toast(`${e.message}. ${f.name} was kept in the inbox instead.`, true);
+						Inbox.show(f.id);
+						return;
+					}
+				}
 				toast(`Saved ${f.name} to the inbox.${f.duplicate_of ? " (The same file arrived before.)" : ""}`);
 				Inbox.show(f.id); // its Send panel: a receipt, a bill, another module
-			} catch (e) { fail(e); } finally { btn.disabled = false; btn.textContent = "Save to inbox"; }
+			} catch (e) { fail(e); } finally { btn.disabled = false; btn.textContent = uploadLabel(); }
 		};
+		Inbox.checkDocwiki().then((d) => $("scan-docwiki-label").classList.toggle("hidden", !d.available));
+		const uploadLabel = () => ($("scan-docwiki").checked ? "Send to DocWiki" : "Save to inbox");
+		$("scan-docwiki").onchange = () => ($("scan-upload").textContent = uploadLabel());
 		if (MOBILE) {
 			$("camera-box").classList.remove("hidden");
 			$("in-get-ext").classList.add("hidden"); // the extension is for desktop browsers

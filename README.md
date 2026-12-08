@@ -307,6 +307,22 @@ Ledger machine itself).
   with one page per sheet, filed in Documents and listed in the inbox; it must fit the *Largest
   file* setting.
 
+### Not for the books: straight to DocWiki
+
+A letter, a warranty, a form: anything that isn't a bill, receipt or statement can go to
+[DocWiki](https://github.com/mastifdogo/DMS), the document archive, with no copy kept in Ledger.
+Tick **Not for the books: send it to DocWiki only** before pressing Scan (or before *Send to DocWiki*
+on a phone's camera scan), or choose **DocWiki only** under *Make it* for a file already in the
+inbox, which is then deleted from the inbox and from Ledger's Documents.
+
+- You choose it each time; nothing goes to DocWiki because the AI thought so.
+- If DocWiki can't take the file (it or its NAS is away, or it refuses), the file is kept in the
+  inbox and the page says why, so nothing is lost. Try again from the inbox later.
+- A file a bill or statement already uses, or one already made into something, stays in Ledger.
+- DocWiki takes PDFs and pictures only.
+- Needs Ledger 0.44.0 or newer with DocWiki connected under Settings → DocWiki, and an admin
+  allowing Auto sort there (*Modules that may send files*). Until then the option isn't shown.
+
 ## The phone app (Android)
 
 **Ledger Import** is a small Android app for receipts, in `android/` of this
@@ -1020,6 +1036,8 @@ All routes are under `/api/v1/m/categorizer` and use your Ledger login.
 | `POST` | `/extractions/:id/approve`, `/reject` | `{rows?}`: approve (saved with the document) or turn down |
 | `GET` | `/inbox/:id/transactions` | the transactions kept with the file, as rows `{date, description, amount, balance}` |
 | `POST` | `/inbox/:id/file-as` | `{kind: "receipt"\|"statement"\|"invoice"\|"other", account_code?}`: say what it is in Documents |
+| `GET` | `/docwiki` | whether files can be sent to DocWiki: `{available, why, types}` |
+| `POST` | `/inbox/:id/docwiki` | sends the file to DocWiki, then deletes it from the inbox and its document from Ledger → `{sent, docwiki: {id, url, duplicate}, deleted, delete_document?}`. 409 when it was made into something, something here uses it, or DocWiki isn't set up or allowed; 422 a type DocWiki doesn't take; 503 DocWiki away (nothing changes) |
 | `POST` | `/inbox/:id/handoff` | `{to, kind, account_code?, note?}`: hand it to another module; `GET /targets` lists them |
 | `POST` | `/inbox/:id/sent` | `{to, link?}`: the page sent it somewhere itself (Ledger's CSV files) |
 | `PATCH`/`DELETE` | `/inbox/:id` | `{status?: "new"\|"archived", note?, name?}`; delete (`?learn=1` also teaches the email check) |
@@ -1243,6 +1261,11 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.38.0:** **Not for the books: straight to DocWiki.** A network scan, a phone camera scan or
+  an inbox file that isn't a bill, receipt or statement can be sent to DocWiki, the document
+  archive, with no copy kept in Ledger. If DocWiki can't take it, it stays in the inbox. Needs
+  Ledger 0.44.0 with DocWiki connected and Auto sort allowed under Settings → DocWiki; hidden
+  until then.
 - **0.37.0:** **Approved bills are entered on Ledger's Bills page** (Ledger 0.39.0): Ledger posts
   them and keeps what is paid and left; Undo approval voids them there; changes made here or on
   Ledger's Bills page (and voids there) follow each other. A bill's document is filed as a bill

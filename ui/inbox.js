@@ -68,6 +68,7 @@ const Inbox = (() => {
 
 	// ------------------------------------------------------------- AI extraction (Settings → LLM API)
 	let ai = null; // { configured, allowed, reads_pdf, reads_images }
+	let docwiki = null; // { available, why, types }: sending a file that isn't for the books to DocWiki
 	/** "pdf", "image" or "text" when the AI could read transactions out of the file (it isn't a CSV already), else null. */
 	function extractable(f) {
 		const type = (f.content_type || "").toLowerCase();
@@ -81,6 +82,28 @@ const Inbox = (() => {
 		if (ai !== null) return ai;
 		try { ai = await api("/ai"); } catch { ai = { configured: false, allowed: false, reads_pdf: false, reads_images: false }; }
 		return ai;
+	}
+	async function checkDocwiki() {
+		if (docwiki !== null) return docwiki;
+		try { docwiki = await api("/docwiki"); } catch { docwiki = { available: false, why: "", types: [] }; }
+		return docwiki;
+	}
+	/** Whether DocWiki takes this file (PDFs and pictures). */
+	const docwikiTakes = (f) => {
+		const type = String(f.document?.content_type || f.content_type || "").split(";")[0].trim().toLowerCase();
+		return (docwiki?.types ?? []).includes(type) || /\.(pdf|jpe?g|png|tiff?|heic|heif)$/i.test(f.name);
+	};
+	/**
+	 * Sends a file to DocWiki and takes it out of the inbox and Ledger. → the answer, or throws (the file
+	 * then stays in the inbox).
+	 */
+	async function toDocwiki(f) {
+		const r = await api(`/inbox/${f.id}/docwiki`, { method: "POST", body: "{}" });
+		if (r?.delete_document != null) {
+			const res = await fetch(`/api/v1/documents/${encodeURIComponent(r.delete_document)}`, { method: "DELETE", headers: { "Content-Type": "application/json" } });
+			if (!res.ok && res.status !== 404) toast(`${f.name} is in DocWiki, but its file is still under Documents (${res.status}); delete it there.`);
+		}
+		return r;
 	}
 	/** Whether transactions were read out of the file already (Ledger keeps them with the document). */
 	const hasTransactions = (f) => !!f.document?.extracted?.keys?.includes("transactions");
@@ -100,7 +123,7 @@ const Inbox = (() => {
 		setCount(c.new || 0);
 		$("in-empty").classList.toggle("hidden", files.length > 0);
 		$("in-files").classList.toggle("hidden", files.length === 0);
-		await Promise.all([checkAi(), checkTargets(), loadMail(), loadAdoption(), accounts.length ? null : loadAccounts(), api("/me").then((x) => { me = x; moduleId = x.module || moduleId; }, () => (me ??= { role: "viewer" }))]);
+		await Promise.all([checkAi(), checkDocwiki(), checkTargets(), loadMail(), loadAdoption(), accounts.length ? null : loadAccounts(), api("/me").then((x) => { me = x; moduleId = x.module || moduleId; }, () => (me ??= { role: "viewer" }))]);
 		$("in-root-mark").classList.toggle("hidden", !me?.root);
 		loaded = true;
 		render();
@@ -264,6 +287,8 @@ const Inbox = (() => {
 		if (/\.csv$/i.test(f.name) || read) opts.push(["ledger-file", read && !/\.csv$/i.test(f.name) ? "Ledger's CSV files: a CSV of its transactions (journal import)" : "Ledger's CSV files (journal import)"]);
 		// Every file is in Ledger's Documents: say what it is there, where Reconcile and modules pick it up.
 		for (const k of ["receipt", "statement", "invoice"]) opts.push([`doc:${k}`, `Ledger's Documents: file it as ${k === "invoice" ? "an invoice or bill" : `a ${k}`}`]);
+		// Not for the books (a letter, a warranty): to the document archive, and gone from Ledger.
+		if (docwiki?.available && docwikiTakes(f)) opts.push(["docwiki", "DocWiki only: not for the books (no copy kept in Ledger)"]);
 		const kind = extractable(f);
 		let aiHint = null;
 		if (kind && ai) {
@@ -295,6 +320,7 @@ const Inbox = (() => {
 			bill: read || f.document?.extracted ? "What was read from it before is used. It lands on the Bills tab as Needs review." : "The AI reads the vendor, amount and dates. It lands on the Bills tab as Needs review: you approve it.",
 			vendor_statement: "The AI reads the vendor, the date, the balance and the statement's lines. It lands on the Statements tab, marked as a vendor statement, where you check it and press Reconcile to compare it with the vendor's account in Ledger. No bill is made and nothing is posted.",
 			receipt: read || f.document?.extracted ? "What was read from it before is used. It lands on the Receipts tab as Needs review." : "The AI reads the vendor, amount and date. It lands on the Receipts tab as Needs review: you approve it.",
+			docwiki: "It goes to DocWiki, the document archive, and is deleted from the inbox and from Ledger's Documents. If DocWiki can't take it now, it stays here.",
 		};
 		const sync = () => {
 			const v = dest.value;
@@ -304,7 +330,7 @@ const Inbox = (() => {
 			dateOrder.classList.toggle("hidden", v !== "statement" || !STATEMENT_RE.test(f.name));
 			ext.classList.toggle("hidden", v !== "extract");
 			hint.textContent = HINTS[v] || "";
-			go.textContent = v === "extract" ? (read ? "Read again" : "Extract") : v === "statement" ? "Stage the statement" : v === "bill" || v === "receipt" || v === "vendor_statement" ? "Read it" : "Send";
+			go.textContent = v === "extract" ? (read ? "Read again" : "Extract") : v === "statement" ? "Stage the statement" : v === "bill" || v === "receipt" || v === "vendor_statement" ? "Read it" : v === "docwiki" ? "Send to DocWiki" : "Send";
 		};
 		dest.onchange = sync;
 		const go = el("button", { class: "btn primary", onclick: async () => {
@@ -312,7 +338,14 @@ const Inbox = (() => {
 			const label = go.textContent;
 			if (dest.value === "extract" || dest.value === "bill" || dest.value === "receipt" || dest.value === "vendor_statement") go.textContent = "Reading… (up to a few minutes)";
 			try {
-				if (dest.value === "extract") await extract(f, instructions.value, read);
+				if (dest.value === "docwiki") {
+					if (!confirm(`Send ${f.name} to DocWiki and delete it from Ledger? It won't be kept here.`)) return;
+					const r = await toDocwiki(f);
+					openId = null;
+					toast(`${f.name} is in DocWiki${r.docwiki.duplicate ? " (it was there already)" : ""} and no longer in Ledger.`);
+					loadCount();
+					await load();
+				} else if (dest.value === "extract") await extract(f, instructions.value, read);
 				else if (dest.value.startsWith("mod:")) await handoff(f, dest.value, account.value);
 				else if (dest.value.startsWith("doc:")) await fileAs(f, dest.value.slice(4), account.value);
 				else await forward(f, dest.value, { account: account.value, flip: flip.checked, dateOrder: dateOrder.value });
@@ -791,5 +824,5 @@ const Inbox = (() => {
 		setTimeout(() => document.getElementById(`file-${openId}`)?.scrollIntoView({ block: "start" }), 400);
 	}
 
-	return { init, load, loadCount, show, uploadBytes, safeName, follow, isLoaded: () => loaded };
+	return { init, load, loadCount, show, uploadBytes, safeName, follow, toDocwiki, checkDocwiki, isLoaded: () => loaded };
 })();

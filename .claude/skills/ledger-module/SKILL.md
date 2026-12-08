@@ -272,6 +272,15 @@ Extract data and hand-offs to other modules.
   `android/gradle.properties`, kept above 0.21.1; `Updater.kt` reads the
   version from the release asset's label, written by release.yml) call
   `/api/v1/m/categorizer/inbox…`. Bump their versions when they change.
+- **DocWiki** (0.38.0, Ledger 0.44.0, feature-detected: `if (ctx.docwiki)`, so `"ledger"` stays
+  lower; `lib/docwiki.mjs`): a file that isn't for the books goes to DocWiki with no copy kept in
+  Ledger, only on a person's choice: `POST /scans {to: "docwiki"}` sends the scan straight there
+  (never filed; on any failure it is saved to the inbox as usual with `docwiki_error`), and `POST
+  /inbox/:id/docwiki` sends an inbox file then deletes the row and its document (`discard`, as
+  Delete does; refused when sent on or `usesOf > 1`). The camera scan uploads to the inbox, then
+  calls that route. Never send because the AI said so, never drop a file DocWiki didn't take, and
+  never ask for DocWiki's address or token (Ledger's Settings → DocWiki; the admin allows the
+  module there). Tests: test/scan-docwiki.test.mjs (a fake eSCL scanner), test/inbox.test.mjs.
 - Changes people make in Ledger (`lib/ledger-sync.mjs`): Ledger rewrites a
   renumbered account's code only in columns named `account_code`,
   `*_account_code`, `*_account`; `suggested_code`, `chosen_code`,

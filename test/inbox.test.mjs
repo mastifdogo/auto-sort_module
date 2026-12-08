@@ -338,3 +338,76 @@ test("a file another module hands over is the document it names: its id is kept,
 	assert.ok(!documents.calls.some((c) => c[0] === "add" || c[0] === "remove"));
 	assert.deepEqual(L.storage.calls, []);
 });
+
+/** ctx.docwiki as Ledger 0.44.0 has it: allowed or not, and DocWiki answering or away. */
+function fakeDocwiki({ configured = true, allowed = true, away = false } = {}) {
+	const sent = [];
+	return {
+		sent,
+		api: {
+			status: async () => ({ configured, allowed, url: "https://dms.lan", types: ["application/pdf", "image/jpeg", "image/png", "image/tiff", "image/heic", "image/heif"] }),
+			send: async (file) => {
+				if (away) throw Object.assign(new Error("DocWiki can't take files right now (NAS unavailable); it will be tried again later"), { status: 503 });
+				sent.push(file);
+				return { id: 100 + sent.length, duplicate: false, url: `https://dms.lan/documents/${100 + sent.length}` };
+			},
+		},
+	};
+}
+
+test("a file that isn't for the books goes to DocWiki and nothing of it stays in Ledger; if DocWiki can't take it, nothing changes", async () => {
+	const run = async ({ dw = fakeDocwiki(), file = {}, uses = 1, ledger044 = true, docType = "application/pdf" } = {}) => {
+		const documents = fakeDocuments();
+		const data = Buffer.from("%PDF-1.4 a letter from the city");
+		const docId = documents.put({ kind: "other", filename: "letter.pdf", data, content_type: docType, source: "categorizer" });
+		const { state, answers } = inboxDb({ ...FILE, name: "letter.pdf", content_type: "application/pdf", document_id: docId, document_added_here: true, ...file });
+		let deleted = false;
+		const L = await start({
+			documents,
+			more: ledger044 ? { docwiki: dw.api } : {},
+			answers: [
+				[/^SELECT \(SELECT count\(\*\) FROM mod_categorizer\.bill_documents WHERE document_id = \$1\)/, () => [{ n: deleted ? uses - 1 : uses }]],
+				[/^DELETE FROM mod_categorizer\.inbox_files WHERE id = \$1/, () => ((deleted = true), { rows: [], rowCount: 1 })],
+				...answers,
+			],
+		});
+		const page = await L.call("GET /docwiki");
+		let r = null;
+		let err = null;
+		try {
+			r = await L.call("POST /inbox/:id/docwiki", { params: { id: "5" }, body: {} });
+		} catch (e) {
+			err = e;
+		}
+		return { page, r, err, deleted, kept: documents.docs.has(docId), sent: dw.sent, data, state };
+	};
+
+	const ok = await run();
+	assert.equal(ok.page.available, true);
+	assert.deepEqual([ok.r.sent, ok.r.docwiki.id, ok.r.docwiki.url], [true, 101, "https://dms.lan/documents/101"]);
+	assert.deepEqual([ok.sent[0].filename, ok.sent[0].content_type, ok.sent[0].data.equals(ok.data)], ["letter.pdf", "application/pdf", true]);
+	assert.deepEqual([ok.deleted, ok.kept], [true, false], "the inbox row and its document are gone from Ledger");
+
+	// DocWiki away: the file stays where it is, and the person is told why.
+	const away = await run({ dw: fakeDocwiki({ away: true }) });
+	assert.deepEqual([away.err?.status, away.deleted, away.kept], [503, false, true]);
+	assert.match(away.err.message, /DocWiki didn't take it: .*NAS unavailable/);
+
+	// Not allowed, not set up, or an older Ledger: refused before anything is read, with where to fix it.
+	const notAllowed = await run({ dw: fakeDocwiki({ allowed: false }) });
+	assert.deepEqual([notAllowed.page.available, notAllowed.err?.status, notAllowed.kept, notAllowed.sent.length], [false, 409, true, 0]);
+	assert.match(notAllowed.page.why, /allow Auto sort under Settings → DocWiki/);
+	const old = await run({ ledger044: false });
+	assert.deepEqual([old.page.available, old.err?.status], [false, 409]);
+	assert.match(old.page.why, /Ledger 0\.44\.0/);
+
+	// Something in the books uses it, or it was already made into something: it stays in Ledger.
+	const used = await run({ uses: 2 });
+	assert.deepEqual([used.err?.status, used.kept, used.sent.length], [409, true, 0]);
+	const sentOn = await run({ file: { status: "sent", sent_at: new Date(), sent_to: "Bills" } });
+	assert.deepEqual([sentOn.err?.status, sentOn.kept, sentOn.sent.length], [409, true, 0]);
+
+	// DocWiki takes PDFs and pictures only.
+	const csv = await run({ file: { name: "october.csv", content_type: "text/csv" }, docType: "text/csv" });
+	assert.deepEqual([csv.err?.status, csv.kept, csv.sent.length], [422, true, 0]);
+});

@@ -1,224 +1,96 @@
 ---
-name: ledger-module
-description: Work on this Ledger module (Auto sort, id categorizer: statements, bills and receipts, the inbox with its Send to Ledger browser extension, email import, scanner and Android app; a plugin for the Ledger bookkeeping app, installed from this GitHub repository): add features, fix bugs, update it for new Ledger versions, check it, and release it. Use for any change to this repository's module code, manifest, migrations, UI or releases.
+name: auto-sort-notes
+description: Notes on this repository's Ledger module, Auto sort (id categorizer): statements, bills and receipts, the inbox with its Send to Ledger browser extension, email import, scanner and Android app. Its features, data model, routes, tests, release specifics and decisions not to undo. Use together with claudeskills:ledger-module for any change to this repository's module code, manifest, migrations, UI or releases.
 ---
 
-# Working on this Ledger module
+# Auto sort (`id: categorizer`, schema `mod_categorizer`)
 
-This repository is a **Ledger module**: `ledger-module.json` (manifest),
-`server.mjs` (runs inside the Ledger server), `ui/` (its page in Ledger) and
-`migrations/` (SQL in its own schema). Ledger installs the latest GitHub
-Release of this repository. Ledger itself is
-[mastifdogo/Bookeeping](https://github.com/mastifdogo/Bookeeping).
+Use the general **`claudeskills:ledger-module`** skill for Ledger-module work in general
+(module API, rules, pushing to `main`, checks, releases); this file adds only what is specific
+to this module.
 
-## Push to `main` without asking
-
-**When work on this module is finished and its checks pass, commit and push
-it to `main` of this repository straight away. Do not ask "shall I push?",
-do not wait for a go-ahead, do not leave it on a branch, and do not open a
-pull request.** The owner has asked for this as a standing rule: every
-finished change goes to `main`, where the release workflow publishes the new
-version. Asking first is the mistake.
-
-- Bump `version` in `ledger-module.json` in the same push, so it releases.
-- After pushing, say what was pushed and the new version; don't ask whether
-  to release it, it already is.
-- If your environment gives you a different work branch, push there as it
-  requires and then to `main` as well.
-- Don't push only if: the checks fail; the user said in this conversation
-  not to; or the change belongs in Ledger's repository, not this one.
-
-## 1. Get a Ledger checkout and read the module API
-
-The API reference and the full workflow live in the Ledger repository.
-
-- Use `$LEDGER_DIR`, a sibling checkout (`../Accounting`, `../Bookeeping`),
-  or clone one: `git clone --depth 1 https://github.com/mastifdogo/Bookeeping /tmp/ledger-for-modules`
-  (`scripts/check.sh` does this for you).
-- Read **`<ledger>/docs/MODULE_LLM_CONTEXT.md`** in full before changing
-  anything: manifest, `ctx` API and return shapes, `ctx.settings`,
-  `ctx.dashboard`, `ctx.llm`, `ctx.gmail`, `ctx.search`, `ctx.files`,
-  `ctx.orgs`, roles, migrations, UI and security rules.
-- Then follow **`<ledger>/.claude/skills/ledger-module/SKILL.md`** (design
-  rules, implementation rules, checks, publishing). Treat this repository as
-  the module directory it talks about. Where the docs and Ledger's code
-  disagree, the code wins (`backend/src/module-host.ts`, `modules.ts`,
-  `module-settings.ts`).
-
-Set `"ledger": ">=x.y.z"` in the manifest to the oldest Ledger with every
-feature the module uses (the context file says which version added what;
-`git -C <ledger> describe --tags --abbrev=0` is the latest release).
-
-## 2. Rules that bite
-
-- No npm packages at runtime: Ledger installs the release as-is. Only
-  `node:*` built-ins, global `fetch`, and this repo's own files. (A
-  `package.json` here is only for running tests.)
-- Never edit a released migration; add the next `NNN_name.sql`.
-- Money is integer cents per currency; post to the books only with
-  `ctx.ledger.createJournalEntry(entry, req.user)`.
-- AI goes through `ctx.llm` (Ledger ≥ 0.10.0): no API keys of the module's
-  own. The admin allows the module under Settings → LLM API.
-- Files another module produces come through `ctx.files` (Ledger ≥ 0.11.0),
-  never by reading the other module's tables. This module declares
-  `"files": {"accepts": [...]}` and marks each file `done` or `rejected`
-  with a `result` (`lib/received-files.mjs`).
-- Organizations (Ledger ≥ 0.11.0): each organization's books, and this
-  module's schema, are a separate database; requests already run in the
-  user's current one, so no organization columns. Background work (timers,
-  startup, `onReceive` outside a request) runs in the main books unless it
-  loops over `ctx.orgs.forEach`. Settings are per organization; `ctx.llm` is
-  server-wide.
-- Configuration goes in the manifest's `settings.fields`; data shown in the
-  UI goes in with `textContent`, never `innerHTML`; support dark mode and
-  narrow panes (~260 px).
-- AI only proposes; a person approves. Anything `ctx.llm` decides is stored
-  as pending and acted on only after a user approves it in the UI (POST with
-  `req.user`): posting, changing or deleting records, marking files done.
-  Here: suggestions need Post, bills need Approve, files the AI read stay
-  `accepted` until `settle()` (lib/received-files.mjs), AI account guesses
-  are `statements.account_guess` (preselected only). No auto-approve setting.
-- Bad input answers 4xx (`throw new ctx.HttpError(422, "…")`), never 500.
-- LLM connections (Ledger 0.11.2): requests with `documents` or `images` go
-  to the connection for images. `ai()` in server.mjs gives `readsPdf`
-  (the images connection reads PDFs) and `readsImages`; photos go to
-  `extractBill({ images })`, sniffed by `imageType()` in lib/bills.mjs.
-- Journal entry links (Ledger 0.11.2): every entry the module posts carries
-  `links` (`tx:<id>` → `?statement=`, `bill:<id>` → `?bill=`); entries
-  linked later use `linkEntry()` (transfers, duplicates).
-- Linked entries (Ledger 0.28.0, feature-detected: `ctx.ledger.relateEntries`):
-  entries with a record in common (`bill:<id>` on a bill and its payment,
-  `tx:<id>`) show together in Ledger already. Entries without one are linked
-  with `tags.relate(entryId, otherId, note, user)` (lib/tags.mjs, never
-  fails the caller): a posted row and the entry it pays (`paidBy()`), a
-  reversed duplicate and the entry kept (duplicate-routes.mjs).
-- Backups (Ledger 0.13.0) save every table of the schema as a CSV for people:
-  keep table and column names plain, no secrets in tables.
-- **Files: the module keeps none** (Ledger 0.27.0, `lib/files.mjs`). Every
-  file of any type (PDF, picture, CSV, OFX, QFX, EML) is filed in Ledger's
-  Documents with `files.fileDocument()` (`ctx.documents.ensure`, origin
-  `imported`; a file the store already has is used, never added twice) and
-  tables keep only `document_id` (`bill_documents`, `statement_files`,
-  `inbox_files`, `received_files`). Never call `ctx.storage.put` (410),
-  never add a `bytea` column (Ledger refuses to start the module), never
-  write a file except an upload's pieces under `os.tmpdir()`
-  (`lib/uploads.mjs`), deleted once the file is filed. A file that already
-  is a document (the inbox, another module's hand-over) is passed on by id
-  (`{ documentId }`), not read and filed again. Statements pass
-  `account_code` only when a person chose the account. Remove a document
-  only with `files.removeDocumentIfUnused()` (this module filed it and no
-  bill, statement or inbox row uses it). `storage_path` only exists for
-  files 0.8–0.16 left in module storage: `moveStorageToDocuments()` files
-  them at startup (`{ announce: false }`: moved, not new) in every
-  organization; drop the column in a later version, not before.
-- **Tags on files** (`lib/doc-tags.mjs`, `ctx.documents.tags`): a bill's
-  document is `posted` (note: the entry), `paid`, `overdue`; a statement's
-  is `posted` once all its lines are dealt with. `tags.syncBill` (wrapped in
-  server.mjs) syncs entry tags and document tags together; a `paid` or
-  `posted` tag changed by a person or another module is followed in
-  `dtags.listen()` (skip `module_id === ctx.id`). Only take off tags this
-  module set.
-- **Read a file once** (`lib/extraction.mjs`): before parsing a file or
-  sending it to the AI, look at `files.extractedOf(documentId)`
-  (`readStatement()` in server.mjs for statements, `billFromData()` in
-  `ingestDocument` for bills, `billInfoFromData()` for Create bill). Save
-  what a parser read straight away (`rememberStatement`); save what the AI
-  read only when a person approved it (`saveBillExtraction` on approve,
-  `POST /extractions/:id/approve`, `approveAiReading` when posting from a
-  PDF statement). Use the shared keys; module-only data goes under
-  `categorizer`.
-- LLM: stay provider-neutral (Ledger 0.18.2). Never branch on
-  `status().provider` or a model name, no provider names in prompts or UI;
-  go by `configured`, `images.configured`, `readsPdf`. Validate `json()` data.
-- Import from CSV (`ctx.imports.provide`, one per module, in
-  bill-routes.mjs): bills and receipts. The dry run lists bad rows; repeats
-  (exact row, or `findDuplicate`) are skipped so re-imports add nothing;
-  imported bills are `new` (Needs review), source `import`.
-- Ledger runs in a Debian 13 container with PostgreSQL 18 and Node.js 24
-  (Ledger 0.18.0; Debian 12 is deprecated): write for that only, and don't
-  spawn outside programs.
-- Versions: new features (a page, route, setting, data kept) raise the middle
-  number (`0.2.6` → `0.3.0`); fixes only raise the last.
-
-## When invoked with no instruction
-
-Bring the module up to date with the current Ledger and push it: read
-Ledger's module docs and skill, compare (new `ctx` features, things Ledger
-now does differently, checker reports), make the changes, raise `"ledger"`
-and bump `version`, run the checks, then commit and push to `main` (the
-release workflow publishes it). If nothing needs changing, say so and push
-nothing. Changes that move the user's data still need their approval in the
-module.
-
-## 3. Check before saying it works
+## Checks for this repository
 
 ```sh
-npm test                      # this repo's own tests, if package.json has them
+npm test                      # node --test test/*.test.mjs (Node 22+)
 (pg_isready || service postgresql start) >/dev/null
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres \
-  sh .claude/skills/ledger-module/scripts/check.sh
+  sh scripts/check.sh         # Ledger's checker; add --serve 8098 to keep it running
 ```
 
-`check.sh` runs Ledger's checker on this repo: manifest, files, imports,
-migrations, then the module loaded into a real Ledger on a scratch database
-(every GET route, POST `{}` must give 4xx, UI, settings). Add `--serve 8098`
-to keep it running and test the real flows with `curl` and Playwright (it
-prints the session cookie). If PostgreSQL has no password yet:
-`runuser -u postgres -- psql -qc "ALTER USER postgres PASSWORD 'postgres'"`.
+- `scripts/check.sh` finds a Ledger checkout (`$LEDGER_DIR`, `../Accounting`, `../Bookeeping`,
+  `../ledger`, else a shallow clone in `${TMPDIR:-/tmp}/ledger-for-modules`) and runs
+  `<ledger>/tools/modules/check-module.ts` (older checkouts:
+  `<ledger>/.claude/skills/ledger-module/scripts/check-module.ts`) on this repository.
+- `package.json` exists only to run the tests; the module itself has no dependencies.
+- `test/fake-ledger.mjs` is the stand-in ctx (Documents with tags and extracted data, plus
+  `fakeBills()`, `fakeVendors()`, `fakeReconcile()`, `fakePayments()`, `fakeMoveLine()`);
+  `test/pg.mjs` gives a scratch PostgreSQL for the hand-over, migration and vendor-statement
+  route tests (skipped without one, and without the `pg` driver of a Ledger checkout beside
+  this repository).
+- Testing the real flows: Ledger reads its AI settings from `INTEGRATIONS_DIR` (`llm.json`).
+  Point it at a local stub server, allow `categorizer`, and drive statements, bills,
+  transfers and Auto sort through the HTTP API.
 
-## Root mode (Ledger ≥ 0.21.1)
+## Release specifics
 
-An admin can turn on root mode in Ledger. In it they can delete any account,
-journal entry, line or user and move a line to any account; entries may be
-unbalanced until root mode is left, and anything can be reversed later (the
-same ids come back). So an account, entry or user this module kept may be
-gone for a while: treat it as gone, don't fail, and don't delete the
-module's own records because of it. Also since 0.20.2 an entry's date can
-change and a bank line can sit in Ledger's Unreconciled clearing account for
-a while: read dates, accounts and amounts from the entry, not from a copy.
+- `.github/workflows/release.yml` also has an `app` job: it builds the phone app (`android/`),
+  signs it with the secrets `APP_KEYSTORE_BASE64` / `APP_KEYSTORE_PASSWORD` (key alias
+  `ledger-import`, the same key mastifdogo/download_module used: Android only installs an
+  update signed alike) and attaches `ledger-import.apk` to the release, with the app's
+  version in the asset's label (`Updater.kt` reads it). No secrets: a warning, no app.
+  `.github/workflows/app.yml` only checks that `android/` compiles.
+- The browser extension and the phone app have versions of their own (see "The browser
+  extension" below): bump them when they change, besides the module's `version`.
+- Note each release's change in the README.
 
-Root gets the same power over this module's records. When `req.user.root`
-is true (needs `"ledger": ">=0.21.1"`), let the admin delete or change ANY
-record of the module, including ones normally protected, and only through
-Ledger, never with the module's own DELETE or UPDATE:
+## How this module applies the general rules
 
-- `await ctx.root.remove(req, table, id, "what was deleted")` and
-  `await ctx.root.update(req, table, id, { column: value }, summary)`: one
-  row of one of the module's tables with an `id` column. They answer 403
-  without root, log the action under Settings → Root log, and Ledger puts
-  the row back when the action or the whole root session is reversed.
-- Remove rows that hang off a row first, one by one (cascaded rows are not
-  kept). Don't post or reverse journal entries on a root delete.
-- `ctx.root.onCheck(async () => [...])` returns plain sentences for records
-  that are truly broken, `[]` when sound; root mode can't be left until then.
-- Show root controls only when the server says the user is in root mode,
-  marked "Root" in red.
+- AI only proposes: suggestions need Post, bills need Approve, files the AI read stay
+  `accepted` until `settle()` (lib/received-files.mjs), AI account guesses are
+  `statements.account_guess` (preselected only). No auto-approve setting.
+- `ctx.files`: declares `"files": {"accepts": [...]}` and marks each file `done` or
+  `rejected` with a `result` (`lib/received-files.mjs`).
+- LLM connections (Ledger 0.11.2): `ai()` in server.mjs gives `readsPdf` (the images
+  connection reads PDFs) and `readsImages`; photos go to `extractBill({ images })`, sniffed by
+  `imageType()` in lib/bills.mjs. Stay provider-neutral: go by `configured`,
+  `images.configured`, `readsPdf`.
+- Journal entry links: every entry the module posts carries `links` (`tx:<id>` →
+  `?statement=`, `bill:<id>` → `?bill=`); entries linked later use `linkEntry()` (transfers,
+  duplicates).
+- Linked entries (Ledger 0.28.0, feature-detected: `ctx.ledger.relateEntries`): entries with a
+  record in common (`bill:<id>` on a bill and its payment, `tx:<id>`) already show together.
+  Others are linked with `tags.relate(entryId, otherId, note, user)` (lib/tags.mjs, never
+  fails the caller): a posted row and the entry it pays (`paidBy()`), a reversed duplicate and
+  the entry kept (duplicate-routes.mjs).
+- **Files: the module keeps none** (`lib/files.mjs`). Every file (PDF, picture, CSV, OFX, QFX,
+  EML) is filed with `files.fileDocument()` (`ctx.documents.ensure`, origin `imported`) and
+  tables keep only `document_id` (`bill_documents`, `statement_files`, `inbox_files`,
+  `received_files`). Upload pieces go under `os.tmpdir()` (`lib/uploads.mjs`), deleted once
+  filed. A file that already is a document (the inbox, another module's hand-over) is passed
+  on by id (`{ documentId }`), not read and filed again. Statements pass `account_code` only
+  when a person chose the account. Remove a document only with
+  `files.removeDocumentIfUnused()` (this module filed it and no bill, statement or inbox row
+  uses it). `storage_path` only exists for files 0.8–0.16 left in module storage:
+  `moveStorageToDocuments()` files them at startup (`{ announce: false }`: moved, not new) in
+  every organization; drop the column in a later version, not before.
+- **Tags on files** (`lib/doc-tags.mjs`): a bill's document is `posted` (note: the entry),
+  `paid`, `overdue`; a statement's is `posted` once all its lines are dealt with.
+  `tags.syncBill` (wrapped in server.mjs) syncs entry tags and document tags together; a
+  `paid` or `posted` tag changed by a person or another module is followed in
+  `dtags.listen()`. Only take off tags this module set.
+- **Read a file once** (`lib/extraction.mjs`): look at `files.extractedOf(documentId)` first
+  (`readStatement()` in server.mjs for statements, `billFromData()` in `ingestDocument` for
+  bills, `billInfoFromData()` for Create bill). Save what a parser read straight away
+  (`rememberStatement`); save what the AI read only when a person approved it
+  (`saveBillExtraction` on approve, `POST /extractions/:id/approve`, `approveAiReading` when
+  posting from a PDF statement). Module-only data goes under `categorizer`.
+- Import from CSV (`ctx.imports.provide`, in bill-routes.mjs): bills and receipts. The dry run
+  lists bad rows; repeats (exact row, or `findDuplicate`) are skipped so re-imports add
+  nothing; imported bills are `new` (Needs review), source `import`.
+- Root mode: see `lib/root-routes.mjs` below.
 
-## 4. Release: push to `main`, without asking
-
-Pushing is part of finishing the work (see "Push to `main` without asking" above). Don't ask first.
-
-**Never push to the Ledger repository (`mastifdogo/Bookeeping`) while
-working on this module.** Push only to this repository. If the module needs
-a change in Ledger (a bug fix, a new `ctx` feature, a docs or checker fix),
-make it in a local Ledger checkout, tell the user what it is and why, and
-leave pushing it to them. The module must work without that change.
-
-Releases are made by `.github/workflows/release.yml` (Ledger's template
-workflow): on each push to `main` that changes `ledger-module.json`, it tags
-`v<version>` and creates the GitHub Release if that version has none.
-
-1. Bump `version` in `ledger-module.json` (features raise the middle number,
-   fixes the last) and note the change in the README.
-2. Commit and push `main` (merge the PR). **Don't create tags or Releases by
-   hand**; check the Release run in the Actions tab. If it fails with
-   "Resource not accessible by integration", the user allows it once under
-   Settings → Actions → General → Workflow permissions → "Read and write
-   permissions"; Actions → Release → Run workflow re-runs it.
-3. Ledger installs it on its update schedule or with "Update modules now"
-   (Settings → Modules).
-
-## This module: Auto sort (`id: categorizer`, schema `mod_categorizer`)
+## The module
 
 Statement upload (CSV, OFX, QFX) with Ledger's LLM API recommending an account
 per transaction, transfers between your own accounts, bills and receipts
@@ -250,10 +122,7 @@ Extract data and hand-offs to other modules.
   `lib/scanner-routes.mjs` + `lib/escl.mjs` + `lib/pdf.mjs`, `lib/adopt.mjs`;
   the page: `ui/index.html` plus `ui/inbox.js`, `ui/vendor-statements.js`, `ui/scan.js`,
   `ui/mail-view.js`, `ui/receipt.js`, and `ui/mail-range.html` (a settings
-  tab page). Tests: `test/*.test.mjs` (`npm test`); `test/fake-ledger.mjs`
-  is the stand-in ctx (Documents with tags and extracted data), `test/pg.mjs`
-  a scratch PostgreSQL for the hand-over and migration tests (skipped
-  without one).
+  tab page). Tests: `test/*.test.mjs` (see "Checks for this repository").
 - The inbox: an inbox file becomes a statement (`POST /inbox/:id/statement`)
   or a bill or receipt (`POST /inbox/:id/bill`) directly, pointing at the
   same document; never a `ctx.files` hand-off to itself. Other modules get
@@ -706,6 +575,3 @@ Extract data and hand-offs to other modules.
   and `lib/duplicate-routes.mjs`. A merged row has status `merged` and is
   never posted; `not_duplicates` remembers dismissed pairs.
 - The sidebar icon is drawn (`nav.icon.path`, a robot head).
-- Testing the real flows: Ledger reads its AI settings from
-  `INTEGRATIONS_DIR` (`llm.json`). Point it at a local stub server, allow `categorizer`, and drive statements, bills,
-  transfers and Auto sort through the HTTP API.

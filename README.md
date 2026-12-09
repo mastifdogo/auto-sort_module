@@ -1250,9 +1250,10 @@ Ledger installs modules without a build step or `npm install`, so the module has
 
 ## Development
 
-Use the `ledger-module` skill in `.claude/skills/`: it checks the module against a real Ledger
-(`sh .claude/skills/ledger-module/scripts/check.sh` with `TEST_DATABASE_URL` set) and links to
-Ledger's module docs. `npm test` runs the tests (Node 22+). The tests of the hand-over from Import
+Use the general `claudeskills:ledger-module` skill together with this module's notes in
+`.claude/skills/auto-sort-notes/`. `sh scripts/check.sh` (with `TEST_DATABASE_URL` set) checks the
+module against a real Ledger, using Ledger's checker (`<ledger>/tools/modules/check-module.ts`).
+`npm test` runs the tests (Node 22+). The tests of the hand-over from Import
 and of the migrations run against a real PostgreSQL (`TEST_DATABASE_URL`, default the local one)
 with the `pg` driver of a Ledger checkout beside this repository; without either they are
 skipped. To try the module without spending API credit, point Ledger's AI (Settings → LLM API,

@@ -1,5 +1,7 @@
-// The Scan tab: a network scanner (through the Ledger server), a phone's camera (photos become
-// the pages of one PDF, made here in the browser), and plain uploads. Whatever comes of it goes to
+// The Scan tab: a network scanner (through the Ledger server), a phone's camera, pictures, and
+// plain uploads. The page tray ("Pages for one file", 0.39.0) makes one PDF here in the browser of
+// any mix of scanner pages (a scan with keep: true, taken with GET /scans/:id/pages), photos and
+// pictures, on a phone or a computer. Whatever comes of it goes to
 // the inbox (ui/inbox.js), filed in Ledger's Documents.
 //
 // Loaded before the page's own script; it uses that script's helpers when it runs (api, $, el,
@@ -8,7 +10,38 @@
 "use strict";
 const Scan = (() => {
 	const MOBILE = matchMedia("(pointer: coarse)").matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-	let pages = []; // [{ jpeg: Uint8Array, w, h, url }]
+	let pages = []; // [{ jpeg: Uint8Array, w, h, url, components: 1 | 3 | 4, from: "camera" | "scanner" }]
+
+	/** A JPEG's size and colour components from its frame header, or null (as lib/pdf.mjs). */
+	function jpegInfo(b) {
+		if (!(b[0] === 0xff && b[1] === 0xd8)) return null;
+		let i = 2;
+		while (i + 9 < b.length) {
+			if (b[i] !== 0xff) return null;
+			const m = b[i + 1];
+			if (m === 0xff) { i++; continue; }
+			if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
+			const len = (b[i + 2] << 8) | b[i + 3];
+			if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8], components: b[i + 9] };
+			if (m === 0xda) return null;
+			i += 2 + len;
+		}
+		return null;
+	}
+
+	/** A kept network scan's pages into the tray, as the scanner made them (not made smaller). */
+	function addScannerPages(list) {
+		for (const p of list) {
+			const bin = atob(p.data);
+			const jpeg = new Uint8Array(bin.length);
+			for (let i = 0; i < bin.length; i++) jpeg[i] = bin.charCodeAt(i);
+			const info = jpegInfo(jpeg);
+			if (!info) continue;
+			pages.push({ jpeg, w: info.w, h: info.h, components: info.components, from: "scanner", url: URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" })) });
+		}
+		drawPages();
+		$("scan-pages").scrollIntoView({ block: "nearest", behavior: "smooth" });
+	}
 
 	/** A photo on a canvas, upright as the camera held it, at most 3000 px on its long side (for finding and straightening the receipt). */
 	async function loadPhoto(file) {
@@ -50,7 +83,7 @@ const Scan = (() => {
 		const w = canvas.width, h = canvas.height;
 		const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.82));
 		if (!blob) throw new Error("Couldn't prepare the photo.");
-		return { jpeg: new Uint8Array(await blob.arrayBuffer()), w, h, url: URL.createObjectURL(blob) };
+		return { jpeg: new Uint8Array(await blob.arrayBuffer()), w, h, url: URL.createObjectURL(blob), components: 3, from: "camera" };
 	}
 
 	/** A PDF with one JPEG per page, each page A4 wide. */
@@ -70,9 +103,10 @@ const Scan = (() => {
 			const n = 3 + i * 3;
 			const pw = 595.28, ph = +((p.h * pw) / p.w).toFixed(2);
 			const draw = `q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+			const space = p.components === 1 ? "/DeviceGray" : p.components === 4 ? "/DeviceCMYK /Decode [1 0 1 0 1 0 1 0]" : "/DeviceRGB";
 			obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${n + 2} 0 R >> >> /Contents ${n + 1} 0 R >>`);
 			obj(n + 1, `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`);
-			obj(n + 2, `<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`, p.jpeg, "\nendstream");
+			obj(n + 2, `<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace ${space} /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`, p.jpeg, "\nendstream");
 		});
 		const count = 3 + list.length * 3;
 		const xref = len;
@@ -88,16 +122,27 @@ const Scan = (() => {
 	function defaultScanName() {
 		const d = new Date();
 		const p2 = (n) => String(n).padStart(2, "0");
-		return `Receipt ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())}.pdf`;
+		const word = pages.length && pages.every((p) => p.from === "scanner") ? "Scan" : "Receipt";
+		return `${word} ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())}.pdf`;
 	}
 
 	function drawPages() {
+		const move = (i, by) => { const [p] = pages.splice(i, 1); pages.splice(i + by, 0, p); drawPages(); };
 		$("scan-pages").replaceChildren(...pages.map((p, i) => el("div", { class: "scan-page" },
 			el("img", { src: p.url, alt: `Page ${i + 1}` }),
-			el("div", { class: "cap" }, `Page ${i + 1}`, el("button", { class: "btn small-btn", "aria-label": `Remove page ${i + 1}`, onclick: () => { URL.revokeObjectURL(p.url); pages.splice(i, 1); drawPages(); } }, "×")),
+			el("div", { class: "cap" }, `Page ${i + 1}`, el("span", { class: "moves" }, ...[
+				i > 0 ? el("button", { class: "btn small-btn", title: "Move earlier", "aria-label": `Move page ${i + 1} earlier`, onclick: () => move(i, -1) }, "‹") : null,
+				i < pages.length - 1 ? el("button", { class: "btn small-btn", title: "Move later", "aria-label": `Move page ${i + 1} later`, onclick: () => move(i, 1) }, "›") : null,
+				el("button", { class: "btn small-btn", title: "Remove", "aria-label": `Remove page ${i + 1}`, onclick: () => { URL.revokeObjectURL(p.url); pages.splice(i, 1); drawPages(); } }, "×"),
+			].filter(Boolean))),
 		)));
 		$("scan-save").classList.toggle("hidden", pages.length === 0);
-		$("scan-camera").parentElement.firstChild.textContent = pages.length ? "Add a page" : "Take a photo";
+		$("scan-camera-label").firstChild.textContent = pages.length ? "Add a photo" : "Take a photo";
+		$("scan-pick").parentElement.firstChild.textContent = pages.length ? "Add pictures" : "Choose pictures";
+		$("pages-title").textContent = pages.length ? `Pages for one file (${pages.length})` : "Pages for one file";
+		const keep = $("scan-keep-text");
+		if (keep) keep.textContent = pages.length ? `Add to the ${pages.length === 1 ? "page" : `${pages.length} pages`} below (one file)` : "Add to the pages below, to make one file of several scans";
+		syncKeep();
 		if (pages.length && !$("scan-name").value) $("scan-name").value = defaultScanName();
 	}
 
@@ -213,12 +258,15 @@ const Scan = (() => {
 	}
 	// ------------------------------------------------------------- Network scanner (eSCL / AirScan, through the Ledger server)
 	let scanner = null;
+	let keepSync = null; // the scanner panel's keep box, when it is drawn
+	const syncKeep = () => keepSync?.();
 	const SOURCE_LABEL = { Platen: "Glass", Feeder: "Document feeder" };
 	async function loadScanner() {
 		try { scanner = await api("/scanner"); } catch (e) { scanner = { configured: false, error: e.message }; }
 		drawScanner();
 	}
 	function drawScanner() {
+		keepSync = null;
 		const box = $("scanner");
 		const s = scanner;
 		$("bridge").open = !s.configured && !!s.admin;
@@ -243,6 +291,8 @@ const Scan = (() => {
 		const duplex = el("input", { type: "checkbox" });
 		const duplexLabel = el("label", { class: "inline" }, duplex, "Both sides");
 		const name = el("input", { type: "text", maxlength: "255", placeholder: "File name (optional)", style: "flex:1;min-width:10rem" });
+		const keep = el("input", { type: "checkbox" });
+		const keepLabel = el("label", { class: "inline", title: "Scan one page after another from the glass, then save them all as one PDF below, with photos or pictures if you like" }, keep, el("span", { id: "scan-keep-text" }));
 		const toDw = el("input", { type: "checkbox" });
 		const toDwLabel = el("label", { class: "inline hidden", title: "For a letter, a warranty, a form: anything that isn't a bill, receipt or statement" }, toDw, "Not for the books: send it to DocWiki only, keep no copy in Ledger");
 		Inbox.checkDocwiki().then((d) => toDwLabel.classList.toggle("hidden", !d.available));
@@ -261,7 +311,7 @@ const Scan = (() => {
 			go.disabled = true;
 			msg.textContent = "Starting…";
 			try {
-				let job = await api("/scans", { method: "POST", body: JSON.stringify({ source: source.value, color: color.value, resolution: Number(res.value), duplex: !duplexLabel.classList.contains("hidden") && duplex.checked, ...(name.value.trim() ? { name: name.value.trim() } : {}), ...(toDw.checked ? { to: "docwiki" } : {}) }) });
+				let job = await api("/scans", { method: "POST", body: JSON.stringify({ source: source.value, color: color.value, resolution: Number(res.value), duplex: !duplexLabel.classList.contains("hidden") && duplex.checked, ...(keep.checked ? { keep: true } : { ...(name.value.trim() ? { name: name.value.trim() } : {}), ...(toDw.checked ? { to: "docwiki" } : {}) }) }) });
 				while (job.status === "scanning") {
 					msg.textContent = job.pages ? `Scanning… ${job.pages} page${job.pages === 1 ? "" : "s"}` : "Scanning…";
 					await new Promise((r) => setTimeout(r, 1500));
@@ -269,24 +319,40 @@ const Scan = (() => {
 				}
 				if (job.status === "error") throw new Error(job.error);
 				msg.textContent = "";
+				if (job.kept_pages) {
+					const { pages: got } = await api(`/scans/${job.id}/pages`);
+					addScannerPages(got);
+					toast(`Added ${got.length} page${got.length === 1 ? "" : "s"}. Put the next one on the glass and scan again, or save them below as one file.`);
+					return;
+				}
 				name.value = "";
+				if (job.keep_error) toast(`Scanned ${job.file_name}, but ${job.keep_error}.`, true);
 				if (job.docwiki) {
 					toast(`Scanned ${job.file_name}${job.pages > 1 ? ` (${job.pages} pages)` : ""} and sent it to DocWiki${job.docwiki.duplicate ? " (it was there already)" : ""}. Nothing was kept in Ledger.`);
 					return;
 				}
 				if (job.docwiki_error) toast(`Scanned ${job.file_name}, but ${job.docwiki_error}. It was kept in the inbox instead.`, true);
-				else toast(`Scanned: ${job.file_name}${job.pages > 1 ? ` (${job.pages} pages)` : ""}.`);
+				else if (!job.keep_error) toast(`Scanned: ${job.file_name}${job.pages > 1 ? ` (${job.pages} pages)` : ""}.`);
 				if (job.file_id) Inbox.show(job.file_id); // its Send panel: a bill, a receipt, Extract data, another module
 				else goTab("inbox");
 			} catch (e) { msg.textContent = ""; fail(e); } finally { go.disabled = false; }
 		} }, "Scan");
+		keepSync = () => {
+			// Kept pages are named and sent from the tray below.
+			name.classList.toggle("hidden", keep.checked);
+			toDwLabel.style.display = keep.checked ? "none" : "";
+			go.textContent = keep.checked ? (pages.length ? "Scan and add" : "Scan a page") : "Scan";
+		};
+		keep.onchange = keepSync;
 		box.replaceChildren(...[
 			el("div", {}, el("strong", {}, s.name), el("span", { class: "muted" }, ` · ${s.state === "Idle" || !s.state ? "ready" : s.state.toLowerCase()}${s.adf === "ScannerAdfLoaded" ? " · paper in the feeder" : ""}`)),
 			el("div", { class: "row", style: "margin-top:0.5rem" }, source, color, res, duplexLabel),
+			el("div", { class: "row", style: "margin-top:0.5rem" }, keepLabel),
 			el("div", { class: "row", style: "margin-top:0.5rem" }, name),
 			el("div", { class: "row", style: "margin-top:0.4rem" }, toDwLabel),
 			el("div", { class: "row", style: "margin-top:0.6rem" }, go, msg, el("span", { class: "spacer" }), s.admin ? el("button", { class: "btn", onclick: (e) => { e.target.replaceWith(setupScanner()); } }, "Change scanner") : null),
 		].filter(Boolean));
+		drawPages(); // the keep box's words and the Scan button
 	}
 	/** For admins: find scanners on the network, or type an address. */
 	function setupScanner() {
@@ -329,8 +395,10 @@ const Scan = (() => {
 			try {
 				const pdf = jpegsToPdf(pages);
 				const extra = $("scan-note").value.trim();
-				const note = `Scanned with a phone camera (${pages.length} page${pages.length === 1 ? "" : "s"})${extra ? `: ${extra}` : ""}`.slice(0, 1000);
-				const f = await Inbox.uploadBytes(name.slice(-255), "application/pdf", pdf, "camera", { note });
+				const scanned = pages.filter((p) => p.from === "scanner").length, photos = pages.length - scanned;
+				const how = [scanned ? `${scanned} scanned` : "", photos ? `${photos} photo${photos === 1 ? "" : "s"} or picture${photos === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+				const note = `${pages.length} page${pages.length === 1 ? "" : "s"} put together on the Scan tab (${how})${extra ? `: ${extra}` : ""}`.slice(0, 1000);
+				const f = await Inbox.uploadBytes(name.slice(-255), "application/pdf", pdf, photos ? "camera" : "upload", { note });
 				$("scan-clear").onclick();
 				if ($("scan-docwiki").checked) {
 					// Not for the books: on to DocWiki, and out of the inbox and Ledger. If DocWiki can't take it, it stays in the inbox.
@@ -353,7 +421,7 @@ const Scan = (() => {
 		const uploadLabel = () => ($("scan-docwiki").checked ? "Send to DocWiki" : "Save to inbox");
 		$("scan-docwiki").onchange = () => ($("scan-upload").textContent = uploadLabel());
 		if (MOBILE) {
-			$("camera-box").classList.remove("hidden");
+			$("scan-camera-label").classList.remove("hidden");
 			$("in-get-ext").classList.add("hidden"); // the extension is for desktop browsers
 		}
 		// ------------------------------------------------------------- Upload files

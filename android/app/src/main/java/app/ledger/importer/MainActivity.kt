@@ -94,17 +94,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun scan() {
-        val options = GmsDocumentScannerOptions.Builder()
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-            .setGalleryImportAllowed(true)
-            .setPageLimit(20)
-            .build()
-        GmsDocumentScanning.getClient(options).getStartScanIntent(this)
-            .addOnSuccessListener { sender -> scanLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
-            .addOnFailureListener { e -> toast("The scanner couldn't start (it needs Google Play services): ${e.message}") }
-    }
+    private fun scan() = startScanner(this, scanLauncher) { toast(it) }
 
     private fun refresh() {
         items = queue.all()
@@ -211,4 +201,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    companion object {
+        /**
+         * Opens the phone's document scanner: several pages in one go, from the
+         * camera or the gallery, handed back as one PDF.
+         */
+        fun startScanner(activity: AppCompatActivity, launcher: androidx.activity.result.ActivityResultLauncher<IntentSenderRequest>, problem: (String) -> Unit) {
+            val options = GmsDocumentScannerOptions.Builder()
+                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                .setGalleryImportAllowed(true)
+                .setPageLimit(20)
+                .build()
+            GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
+                .addOnSuccessListener { sender -> launcher.launch(IntentSenderRequest.Builder(sender).build()) }
+                .addOnFailureListener { e -> problem("The scanner couldn't start (it needs Google Play services): ${e.message}") }
+        }
+    }
 }

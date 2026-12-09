@@ -307,6 +307,21 @@ Ledger machine itself).
   with one page per sheet, filed in Documents and listed in the inbox; it must fit the *Largest
   file* setting.
 
+### Several scans, photos or pictures in one file
+
+A bill of three pages on a scanner with only a glass, a receipt and its back, a scan and a photo:
+put them together under **Pages for one file** on the Scan tab, on a computer or a phone.
+
+- **From the scanner:** tick **Add to the pages below** and press **Scan a page**. The page joins
+  the pages below instead of becoming a file; put the next sheet on the glass and scan again.
+- **Photos and pictures:** **Take a photo** (on a phone) or **Choose pictures** (anywhere) adds
+  them as pages, after you straighten each one.
+- Move pages earlier or later (‹ ›) or remove one (×), give the file a name and a note, then
+  **Save to inbox** (or *Send to DocWiki*): all the pages become one PDF. Pages from the scanner
+  keep the scanner's resolution.
+- A scanner that only sends finished PDFs can't add its pages this way: its scan is saved to the
+  inbox as a file of its own, and the page says so.
+
 ### Not for the books: straight to DocWiki
 
 A letter, a warranty, a form: anything that isn't a bill, receipt or statement can go to
@@ -333,6 +348,9 @@ download link.
 - **Scan:** the camera finds the receipt's edges by itself, takes the
   picture, straightens it and makes a PDF (several pages if you like). This
   is Google's document scanner, so the phone needs Google Play services.
+- **Add pages** (app 0.23.0): after a scan, or on a receipt still waiting on
+  the phone, *Add pages* scans more pages (or picks pictures) and joins them
+  onto the same file, so several scans go to Ledger as one PDF.
 - **Account and note:** choose the account the receipt belongs under (the
   list comes from Ledger and is kept on the phone) and add a note, typed or
   spoken. Speech is turned into text by the phone's own speech-to-text;
@@ -1047,7 +1065,7 @@ All routes are under `/api/v1/m/categorizer` and use your Ledger login.
 | `GET`/`POST` | `/mail/message?id=&folder=`, `/mail/message/attachment`, `/mail/message/import` | look at one email, then import what is ticked |
 | `GET`/`POST` | `/mail/skipped`, `/mail/skipped/import` | emails the check skipped from what it learned; import one anyway |
 | `GET`/`POST`/`DELETE` | `/training`, `/training/file`, `/training/forget`, `/training/:id` | what the email check learned; the training file |
-| `GET`/`POST` | `/scanner`, `/scanner/find`, `/scans`, `/scans/:id` | the network scanner (admins set it up); start a scan and follow it |
+| `GET`/`POST` | `/scanner`, `/scanner/find`, `/scans`, `/scans/:id` | the network scanner (admins set it up); start a scan and follow it. `POST /scans {keep: true}` files nothing: the pages wait for `GET /scans/:id/pages` (once, the person who scanned) to join the Scan tab's pages for one file |
 | `GET`/`POST` | `/adoption`, `/adoption/dismiss` | the Import module's data: what waits; `POST /adoption {confirm: true}` takes it over (admins) |
 | `GET` | `/app`, `/me`, `/ai` | the phone app's download address; who is asking; whether the AI can read text, pictures and PDFs |
 | `POST` | `/documents/move` | file what is still in the module's old storage in Documents now |
@@ -1261,6 +1279,10 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.39.0:** **Several scans, photos or pictures in one file.** On the Scan tab, *Pages for one
+  file* now works on a computer too and takes pages from the network scanner (*Add to the pages
+  below*), photos and pictures in any mix, with pages moved or removed before they are saved as one
+  PDF. The phone app (0.23.0) has *Add pages*, which joins more scans onto a receipt's file.
 - **0.38.0:** **Not for the books: straight to DocWiki.** A network scan, a phone camera scan or
   an inbox file that isn't a bill, receipt or statement can be sent to DocWiki, the document
   archive, with no copy kept in Ledger. If DocWiki can't take it, it stays in the inbox. Needs

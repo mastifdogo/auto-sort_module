@@ -84,6 +84,23 @@ class Queue(context: Context) {
         ""
     }
 
+    /**
+     * Joins more scanned pages onto a receipt that still waits on the phone.
+     * Returns why it could not, or "" when it did.
+     */
+    fun addPages(id: String, more: File): String = synchronized(LOCK) {
+        val item = get(id) ?: return "This receipt is no longer on the phone."
+        if (item.sent || !pdf(id).exists()) return "This receipt has already been sent."
+        if (Sender.sending == id) return "This receipt is being sent right now. Try again in a moment."
+        try {
+            PdfJoin.join(listOf(pdf(id), more), pdf(id))
+        } catch (e: Exception) {
+            return "The pages couldn't be added: ${e.message}"
+        }
+        write(item.copy(error = ""))
+        ""
+    }
+
     fun all(): List<QueueItem> = synchronized(LOCK) {
         val weekAgo = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
         val out = ArrayList<QueueItem>()

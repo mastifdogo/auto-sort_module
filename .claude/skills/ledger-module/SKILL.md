@@ -281,6 +281,14 @@ Extract data and hand-offs to other modules.
   calls that route. Never send because the AI said so, never drop a file DocWiki didn't take, and
   never ask for DocWiki's address or token (Ledger's Settings → DocWiki; the admin allows the
   module there). Tests: test/scan-docwiki.test.mjs (a fake eSCL scanner), test/inbox.test.mjs.
+- **Pages for one file** (0.39.0): the Scan tab's tray (`pages` in ui/scan.js) makes one PDF in
+  the browser of scanner pages, photos and pictures, on any device (only *Take a photo* is
+  phone-only). A network scan with `POST /scans {keep: true}` files nothing; its JPEG pages wait in
+  the job (memory, an hour) for `GET /scans/:id/pages` (once, only `job.by`); a scanner that sends
+  PDFs is filed as before with `keep_error`. `keep` refuses `name` and `to` (the tray has both).
+  Scanner pages keep their bytes; `jpegsToPdf` in the page reads their colour components
+  (grey/CMYK). The phone app's *Add pages* (`PdfJoin.kt`, `Queue.addPages`) re-renders both PDFs'
+  pages as JPEGs into one. Tests: test/scan-pages.test.mjs.
 - Changes people make in Ledger (`lib/ledger-sync.mjs`): Ledger rewrites a
   renumbered account's code only in columns named `account_code`,
   `*_account_code`, `*_account`; `suggested_code`, `chosen_code`,

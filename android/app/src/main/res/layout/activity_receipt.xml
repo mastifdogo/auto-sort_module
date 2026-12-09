@@ -27,6 +27,20 @@
             android:scaleType="fitCenter"
             android:visibility="gone" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/add_pages"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Add pages" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Scan more pages into this same file: the back of a receipt, a bill's next page."
+            android:textAppearance="?attr/textAppearanceBodySmall" />
+
         <TextView
             android:id="@+id/org_label"
             android:layout_width="match_parent"

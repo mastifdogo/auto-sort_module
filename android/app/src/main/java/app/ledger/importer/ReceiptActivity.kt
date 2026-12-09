@@ -17,9 +17,11 @@ import android.widget.ImageView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -37,6 +39,41 @@ class ReceiptActivity : AppCompatActivity() {
     private lateinit var account: Spinner
     private var accounts: List<Account> = emptyList()
     private var shownOrg = -1L
+    private lateinit var pdf: File
+    private var editing: String? = null
+    private var adding = false
+
+    // "Add pages": the scanner again; what it hands back is joined onto this receipt's PDF, so several scans make one file.
+    private val moreLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode != RESULT_OK) return@registerForActivityResult
+        val scanned = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf ?: return@registerForActivityResult
+        val more = File(cacheDir, "more.pdf")
+        try {
+            contentResolver.openInputStream(scanned.uri)!!.use { input -> more.outputStream().use { input.copyTo(it) } }
+        } catch (e: Exception) {
+            toast("Couldn't keep the scan: ${e.message}")
+            return@registerForActivityResult
+        }
+        setAdding(true)
+        val id = editing
+        thread {
+            val problem = try {
+                if (id != null) Queue(this).addPages(id, more) else {
+                    PdfJoin.join(listOf(pdf, more), pdf)
+                    ""
+                }
+            } catch (e: Exception) {
+                "The pages couldn't be added: ${e.message}"
+            } finally {
+                more.delete()
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                setAdding(false)
+                if (problem.isNotEmpty()) toast(problem) else showSummary()
+            }
+        }
+    }
 
     // The phone's own speech-to-text: what was said is added to the note.
     private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -54,16 +91,18 @@ class ReceiptActivity : AppCompatActivity() {
         prefs = Prefs(this)
         val queue = Queue(this)
         val editing = intent.getStringExtra(ITEM)
+        this.editing = editing
         val item = editing?.let { queue.get(it) }
-        val pdf = if (editing != null) queue.pdf(editing) else File(cacheDir, "scan.pdf")
+        pdf = if (editing != null) queue.pdf(editing) else File(cacheDir, "scan.pdf")
         if (!pdf.exists() || (editing != null && (item == null || item.sent))) {
             finish()
             return
         }
-        val pages = preview(pdf) ?: intent.getIntExtra(PAGES, 1)
-        val size = "$pages page${if (pages == 1) "" else "s"} (${pdf.length() / 1024} KB)"
-        findViewById<TextView>(R.id.summary).text = if (item == null) "Scanned $size" else "Waiting on this phone: $size"
+        showSummary()
         if (item != null) title = "Change the receipt"
+        findViewById<MaterialButton>(R.id.add_pages).setOnClickListener {
+            if (!adding) MainActivity.startScanner(this, moreLauncher) { toast(it) }
+        }
 
         // The organization: the one from Settings, unless another is chosen for this receipt.
         val orgs = LedgerClient.orgs(prefs)
@@ -172,6 +211,23 @@ class ReceiptActivity : AppCompatActivity() {
                 // not connected: the receipt can go without an account
             }
         }
+    }
+
+    /** The first page and how many pages there are. */
+    private fun showSummary() {
+        val pages = preview(pdf) ?: intent.getIntExtra(PAGES, 1)
+        val size = "$pages page${if (pages == 1) "" else "s"} (${pdf.length() / 1024} KB)"
+        findViewById<TextView>(R.id.summary).text = if (editing == null) "Scanned $size" else "Waiting on this phone: $size"
+    }
+
+    /** While pages are being joined, nothing else can be pressed. */
+    private fun setAdding(on: Boolean) {
+        adding = on
+        val add = findViewById<MaterialButton>(R.id.add_pages)
+        add.isEnabled = !on
+        add.text = if (on) "Adding the pages…" else "Add pages"
+        findViewById<MaterialButton>(R.id.save).isEnabled = !on
+        findViewById<MaterialButton>(R.id.discard).isEnabled = !on
     }
 
     /** Shows the first page, so it is clear which receipt this is. Returns the number of pages. */

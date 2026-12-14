@@ -101,6 +101,12 @@
 	.mailbody { white-space: pre-wrap; max-height: 260px; overflow: auto; font-size: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem; }
 	iframe.pdf { width: 100%; height: 520px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
 	tr.selected td { background: var(--panel); }
+	/* Ticking several items for one action (Inbox, Bills, Receipts) */
+	.batch { gap: 0.4rem 0.6rem; padding: 0.5rem 0.75rem; }
+	.batch > .row { gap: 0.4rem; flex-wrap: wrap; }
+	th.pick, td.pick { width: 1.6rem; }
+	label.pick { display: flex; flex-direction: row; gap: 0.45rem; align-items: baseline; font-weight: 500; color: inherit; font-size: inherit; }
+	label.pick input, td.pick input { margin: 0; }
 	textarea { padding: 0.4rem 0.55rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
 	/* Inbox and Scan tabs */
 	a.btn { text-decoration: none; display: inline-block; white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
@@ -216,6 +222,20 @@
 	</ol>
 </div>
 
+<div id="in-batch" class="panel row small batch hidden" style="margin-top:0.75rem">
+	<label class="inline"><input type="checkbox" id="in-pick-all"> <span id="in-pick-label">Select all</span></label>
+	<span id="in-batch-actions" class="row hidden">
+		<label class="inline">Make them <select id="in-batch-dest"></select></label>
+		<select id="in-batch-account" class="hidden" aria-label="Bank or card account"></select>
+		<label class="inline hidden" id="in-batch-flip-label"><input type="checkbox" id="in-batch-flip"> Flip signs</label>
+		<button class="btn primary" id="in-batch-send">Send</button>
+		<button class="btn" id="in-batch-archive">Archive</button>
+		<button class="btn" id="in-batch-unarchive">Back to inbox</button>
+		<button class="btn" id="in-batch-download">Download</button>
+		<button class="btn danger" id="in-batch-delete">Delete</button>
+	</span>
+	<span id="in-batch-msg" class="muted"></span>
+</div>
 <div class="table-wrap" style="margin-top:0.75rem">
 	<table id="in-files" class="rows">
 		<thead><tr><th>File</th><th class="num">Size</th><th>From</th><th>Received</th><th>Status</th></tr></thead>
@@ -462,9 +482,20 @@
 		<button class="btn" id="b-add">Add by hand</button>
 	</div>
 	<p class="muted small" id="b-hint"></p>
+	<div id="b-batch" class="panel row small batch hidden">
+		<label class="inline"><input type="checkbox" id="b-pick-all"> <span id="b-pick-label">Select all</span></label>
+		<span id="b-batch-actions" class="row hidden">
+			<button class="btn primary" id="b-batch-approve" title="Approve each ticked one that needs review, as Approve on it does: a bill goes to Ledger's Bills page (or is posted to accounts payable)">Approve</button>
+			<button class="btn" id="b-batch-paid" title="Mark each ticked one paid without a matching bank transaction">Mark paid</button>
+			<button class="btn" id="b-batch-reopen" title="Put each ticked ignored or paid one back to Needs review">Reopen</button>
+			<button class="btn danger" id="b-batch-ignore">Ignore</button>
+			<button class="btn danger" id="b-batch-delete">Delete</button>
+		</span>
+		<span id="b-batch-msg" class="muted"></span>
+	</div>
 	<div class="table-wrap">
 		<table id="bills" class="stack">
-			<thead><tr><th id="b-col-date">Due</th><th>Vendor</th><th id="b-col-invoice">Invoice</th><th class="num">Amount</th><th>Account</th><th>Status</th><th>Payment</th></tr></thead>
+			<thead><tr><th class="pick" aria-label="Tick"></th><th id="b-col-date">Due</th><th>Vendor</th><th id="b-col-invoice">Invoice</th><th class="num">Amount</th><th>Account</th><th>Status</th><th>Payment</th></tr></thead>
 			<tbody></tbody>
 		</table>
 	</div>
@@ -589,6 +620,7 @@
 
 <div id="toast"></div>
 
+<script src="batch.js"></script>
 <script src="receipt.js"></script>
 <script src="mail-view.js"></script>
 <script src="inbox.js"></script>
@@ -1496,6 +1528,8 @@
 	const paidLeft = (b) => (b.paid_cents == null ? "" : `${money(b.paid_cents)} paid${b.left_cents == null ? "" : `, ${money(b.left_cents)} left`}`);
 	let billsList = [];
 	let currentBill = null;
+	const billPicks = new Set(); // the bills or receipts ticked for one action on all of them
+	let billBatchBusy = false;
 	let billTaxes = null; // the bill's tax picker
 
 	/** The Bills tab's words for the kind shown (Receipts are already paid; they're matched, not paid). */
@@ -1518,10 +1552,12 @@
 		if (accounts.length === 0) await loadAccounts();
 		const list = await api(`/bills?status=${encodeURIComponent($("b-filter").value)}&kind=${billKind}`);
 		billsList = list.data;
+		for (const id of billPicks) if (!billsList.some((b) => b.id === id)) billPicks.delete(id);
+		syncBillBatch();
 		loadCounts();
 		const body = $("bills").tBodies[0];
 		if (billsList.length === 0) {
-			body.replaceChildren(el("tr", {}, el("td", { colspan: 7, class: "muted" }, billKind === "receipt" ? "No receipts here." : "No bills here.")));
+			body.replaceChildren(el("tr", {}, el("td", { colspan: 8, class: "muted" }, billKind === "receipt" ? "No receipts here." : "No bills here.")));
 			return;
 		}
 		const today = new Date().toISOString().slice(0, 10);
@@ -1534,6 +1570,8 @@
 					? el("span", { class: `pill ${b.transaction_status === "posted" ? "good" : "plain"}` }, b.transaction_status === "posted" ? "Posted" : "Matched")
 					: el("span", { class: "muted" }, b.kind === "receipt" ? "Not matched" : "—");
 				return el("tr", { class: `clickable ${currentBill?.id === b.id ? "selected" : ""}`, onclick: () => openBill(b.id) },
+					el("td", { class: "pick", onclick: (e) => e.stopPropagation() }, role === "viewer" ? null : el("input", { type: "checkbox", checked: billPicks.has(b.id), "aria-label": `Tick ${b.vendor || b.mail_subject || `bill ${b.id}`}`,
+						onchange: (e) => { e.target.checked ? billPicks.add(b.id) : billPicks.delete(b.id); syncBillBatch(); } })),
 					el("td", { class: `nowrap ${overdue ? "neg" : ""}` }, b.kind === "receipt" ? b.bill_date || b.due_date || "—" : b.due_date || (b.bill_date ? `(${b.bill_date})` : "—")),
 					el("td", { class: "wide" }, b.vendor || el("span", { class: "muted" }, b.mail_subject || "(unknown)"),
 						b.line_count ? el("span", { class: "pill plain", style: "margin-left:6px" }, `split ×${b.line_count}`) : null,
@@ -1547,7 +1585,67 @@
 			}),
 		);
 	}
-	$("b-filter").onchange = () => loadBills().catch(fail);
+	$("b-filter").onchange = () => { billPicks.clear(); loadBills().catch(fail); };
+
+	// ---------------------------------------------------------------- several bills or receipts at once
+	// Tick them, then approve, mark paid, reopen, ignore or delete them together. Each goes through the
+	// same route as the button on the bill itself, so the server still refuses what a bill doesn't allow
+	// (and that is reported by name); only the ones a button would be shown for are sent.
+	const pickedBills = () => billsList.filter((b) => billPicks.has(b.id));
+	const billName = (b) => [b.vendor || b.mail_subject || `#${b.id}`, b.invoice_number].filter(Boolean).join(" ");
+	const BILL_BATCH = {
+		approve: { fits: (b) => b.status === "new", call: (b) => api(`/bills/${b.id}/approve`, { method: "POST", body: "{}" }), doing: "Approving", did: "approved" },
+		paid: { fits: (b) => ["new", "open"].includes(b.status), call: (b) => api(`/bills/${b.id}`, { method: "PATCH", body: JSON.stringify({ status: "paid" }) }), doing: "Marking", did: "marked paid" },
+		reopen: { fits: (b) => ["ignored", "paid"].includes(b.status) && !b.paid_entry_id, call: (b) => api(`/bills/${b.id}`, { method: "PATCH", body: JSON.stringify({ status: "new" }) }), doing: "Reopening", did: "back in Needs review" },
+		ignore: { fits: (b) => ["new", "open"].includes(b.status) && !b.journal_entry_id, call: (b) => api(`/bills/${b.id}`, { method: "PATCH", body: JSON.stringify({ status: "ignored" }) }), doing: "Ignoring", did: "ignored" },
+		delete: { fits: (b) => !b.journal_entry_id && b.status !== "paid", call: (b) => api(`/bills/${b.id}`, { method: "DELETE" }), doing: "Deleting", did: "deleted" },
+	};
+	function syncBillBatch() {
+		$("b-batch").classList.toggle("hidden", role === "viewer" || billsList.length === 0);
+		const sel = pickedBills();
+		const all = $("b-pick-all");
+		all.checked = sel.length > 0 && sel.length === billsList.length;
+		all.indeterminate = sel.length > 0 && sel.length < billsList.length;
+		$("b-pick-label").textContent = sel.length ? `${sel.length} of ${billsList.length} selected` : "Select all";
+		$("b-batch-actions").classList.toggle("hidden", sel.length === 0);
+		for (const [k, a] of Object.entries(BILL_BATCH)) {
+			const n = sel.filter(a.fits).length;
+			const btn = $(`b-batch-${k}`);
+			btn.classList.toggle("hidden", n === 0);
+			btn.disabled = billBatchBusy;
+			btn.textContent = `${{ approve: "Approve", paid: "Mark paid", reopen: "Reopen", ignore: "Ignore", delete: "Delete" }[k]}${n < sel.length ? ` (${n})` : ""}`;
+		}
+		all.disabled = billBatchBusy;
+	}
+	async function billBatch(k) {
+		const a = BILL_BATCH[k];
+		const sel = pickedBills().filter(a.fits);
+		if (!sel.length || billBatchBusy) return;
+		const what = Batch.plural(sel.length, billKind === "receipt" ? "receipt" : "bill");
+		if (k === "delete" && !confirm(`Delete ${what}? ${sel.length === 1 ? "It is" : "They are"} gone from ${moduleName} for good (the files stay in Ledger's Documents).`)) return;
+		if (k === "paid" && !confirm(`Mark ${what} paid without a matching bank transaction?`)) return;
+		if (k === "approve" && billKind !== "receipt" && !confirm(`Approve ${what} as ${sel.length === 1 ? "it is" : "they are"}? Each one is entered on Ledger's Bills page (or posted to accounts payable).`)) return;
+		billBatchBusy = true;
+		syncBillBatch();
+		try {
+			const r = await Batch.run(sel, a.call, (i, n) => { $("b-batch-msg").textContent = i < n ? `${a.doing} ${i + 1} of ${n}…` : ""; });
+			for (const b of r.done) billPicks.delete(b.id);
+			if (currentBill && r.done.some((b) => b.id === currentBill.id)) { if (k === "delete") { closeBill(); noteHash(`#/${activeTab}`); } }
+			toast(Batch.summary(r, { noun: billKind === "receipt" ? "receipt" : "bill", did: a.did, name: billName }), r.failed.length > 0);
+		} finally {
+			billBatchBusy = false;
+			$("b-batch-msg").textContent = "";
+			await loadBills().catch(fail);
+			if (currentBill) await openBill(currentBill.id).catch(() => {});
+		}
+	}
+	$("b-pick-all").onchange = (e) => {
+		if (e.target.checked) for (const b of billsList) billPicks.add(b.id);
+		else billPicks.clear();
+		for (const box of $("bills").tBodies[0].querySelectorAll("td.pick input")) box.checked = e.target.checked;
+		syncBillBatch();
+	};
+	for (const k of Object.keys(BILL_BATCH)) $(`b-batch-${k}`).onclick = () => billBatch(k).catch(fail);
 
 	$("b-sort").onclick = async () => {
 		$("b-sort").disabled = true;

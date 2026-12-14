@@ -158,6 +158,13 @@ Extract data and hand-offs to other modules.
   Scanner pages keep their bytes; `jpegsToPdf` in the page reads their colour components
   (grey/CMYK). The phone app's *Add pages* (`PdfJoin.kt`, `Queue.addPages`) re-renders both PDFs'
   pages as JPEGs into one. Tests: test/scan-pages.test.mjs.
+- **Batch actions** (0.40.0, page only; `ui/batch.js`, test/batch.test.mjs): the Inbox (`picked`,
+  `syncBatch`, `batchSend` in ui/inbox.js) and Bills/Receipts (`billPicks`, `BILL_BATCH` in
+  ui/index.html) tick items and run one action over them, one route call per item, the same routes
+  as the per-item buttons (no batch routes on the server). Inbox sends use `check_similar: true`
+  and skip a file that looks like one already here (never `confirm: true` in a batch); a 403 or an
+  AI 409 stops the rest. Extract data and Ledger's CSV files stay one at a time. Bill buttons act
+  only on the ticked ones their `fits` allows. Delete, Mark paid, Approve (bills) and DocWiki ask first.
 - Changes people make in Ledger (`lib/ledger-sync.mjs`): Ledger rewrites a
   renumbered account's code only in columns named `account_code`,
   `*_account_code`, `*_account`; `suggested_code`, `chosen_code`,

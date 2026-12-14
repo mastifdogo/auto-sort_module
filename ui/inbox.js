@@ -126,6 +126,10 @@ const Inbox = (() => {
 		await Promise.all([checkAi(), checkDocwiki(), checkTargets(), loadMail(), loadAdoption(), accounts.length ? null : loadAccounts(), api("/me").then((x) => { me = x; moduleId = x.module || moduleId; }, () => (me ??= { role: "viewer" }))]);
 		$("in-root-mark").classList.toggle("hidden", !me?.root);
 		loaded = true;
+		const acc = $("in-batch-account"), was = acc.value;
+		bankAccountOptions(acc, "Choose the bank or card account…");
+		if (was) acc.value = was;
+		for (const id of picked) if (!files.some((f) => f.id === id)) picked.delete(id);
 		render();
 	}
 	function setCount(n) {
@@ -139,11 +143,13 @@ const Inbox = (() => {
 	const tagPills = (tags) => (tags || []).map((t) => el("span", { class: `pill ${TAG_CLASS[t.tag] || "plain"}`, style: "margin-right:4px", title: t.note || `Ledger's tag on this file: ${t.tag}` }, t.tag === "extracted" ? "data read" : t.tag));
 
 	function render() {
+		syncBatch();
 		$("in-files").tBodies[0].replaceChildren(
 			...files.map((f) =>
 				el("tr", { class: openId === f.id ? "selected" : "", id: `file-${f.id}` },
 					el("td", { class: "wide" },
-						el("div", { class: "fname" }, f.name),
+						me?.role === "viewer" ? el("div", { class: "fname" }, f.name)
+							: el("label", { class: "pick fname" }, el("input", { type: "checkbox", checked: picked.has(f.id), "aria-label": `Tick ${f.name}`, onchange: (e) => { e.target.checked ? picked.add(f.id) : picked.delete(f.id); syncBatch(); } }), f.name),
 						f.note ? el("div", { class: "muted small" }, f.note) : null,
 						f.account_code ? el("div", { class: "muted small" }, "Account chosen on the phone: ", el("strong", {}, typeof accountLabel === "function" ? accountLabel(f.account_code) : f.account_code)) : null,
 						f.document && !f.missing ? el("div", { class: "muted small" },
@@ -266,10 +272,8 @@ const Inbox = (() => {
 		return el("div", { class: "look" }, preview, email);
 	}
 
-	function forwardPanel(f) {
-		const box = el("div", { class: "panel forward small" });
-		const look = lookPanel(f);
-		if (look) box.append(look);
+	/** [value, label] of where this file can go from its Send panel. */
+	function destinations(f) {
 		const read = hasTransactions(f);
 		const opts = [];
 		// In this module, directly: a statement (its lines to review and post), a bill or a receipt.
@@ -289,6 +293,15 @@ const Inbox = (() => {
 		for (const k of ["receipt", "statement", "invoice"]) opts.push([`doc:${k}`, `Ledger's Documents: file it as ${k === "invoice" ? "an invoice or bill" : `a ${k}`}`]);
 		// Not for the books (a letter, a warranty): to the document archive, and gone from Ledger.
 		if (docwiki?.available && docwikiTakes(f)) opts.push(["docwiki", "DocWiki only: not for the books (no copy kept in Ledger)"]);
+		return opts;
+	}
+
+	function forwardPanel(f) {
+		const box = el("div", { class: "panel forward small" });
+		const look = lookPanel(f);
+		if (look) box.append(look);
+		const read = hasTransactions(f);
+		const opts = destinations(f);
 		const kind = extractable(f);
 		let aiHint = null;
 		if (kind && ai) {
@@ -807,9 +820,135 @@ const Inbox = (() => {
 		box.classList.remove("hidden");
 	}
 
+	// ------------------------------------------------------------- several files at once
+	// Tick files, then send, archive, download or delete them together. Each one goes through the same
+	// route as its own buttons; one that looks like a statement or bill already here is left for the
+	// person to send by itself (its Send panel asks what it is), never added twice.
+	const picked = new Set();
+	const pickedFiles = () => files.filter((f) => picked.has(f.id));
+	let batchBusy = false;
+
+	function syncBatch() {
+		const viewer = me?.role === "viewer";
+		$("in-batch").classList.toggle("hidden", viewer || files.length === 0);
+		const sel = pickedFiles();
+		const all = $("in-pick-all");
+		all.checked = sel.length > 0 && sel.length === files.length;
+		all.indeterminate = sel.length > 0 && sel.length < files.length;
+		$("in-pick-label").textContent = sel.length ? `${sel.length} of ${files.length} selected` : "Select all";
+		$("in-batch-actions").classList.toggle("hidden", sel.length === 0);
+		for (const id of ["in-batch-send", "in-batch-archive", "in-batch-unarchive", "in-batch-download", "in-batch-delete", "in-pick-all"]) $(id).disabled = batchBusy;
+		if (!sel.length) return;
+		// Only where every ticked file can go (and the file still exists).
+		const usable = sel.filter((f) => !f.missing);
+		const dest = $("in-batch-dest");
+		const was = dest.value;
+		// Ledger's CSV files and Extract data stay one file at a time (the first builds a CSV in the page, the second is checked by hand).
+		const opts = usable.length === sel.length ? Batch.common(usable.map(destinations)).filter(([v]) => v !== "ledger-file") : [];
+		dest.replaceChildren(...opts.map(([v, t]) => el("option", { value: v }, t)));
+		if (opts.some(([v]) => v === was)) dest.value = was;
+		dest.disabled = !opts.length;
+		$("in-batch-send").classList.toggle("hidden", !opts.length);
+		dest.title = opts.length ? "" : sel.some((f) => f.missing) ? "A ticked file is missing" : "The ticked files have nowhere to go in common: send them in smaller groups";
+		$("in-batch-archive").classList.toggle("hidden", !sel.some((f) => f.status !== "archived"));
+		$("in-batch-unarchive").classList.toggle("hidden", !sel.some((f) => f.status === "archived"));
+		$("in-batch-delete").textContent = me?.root ? "Root: delete" : "Delete";
+		$("in-batch-delete").className = me?.root ? "btn root" : "btn danger";
+		syncBatchDest();
+	}
+	function syncBatchDest() {
+		const v = $("in-batch-dest").value;
+		const forStatement = v === "statement" || /^mod:[^:]+:statement$/.test(v) || v === "doc:statement";
+		$("in-batch-account").classList.toggle("hidden", !forStatement);
+		$("in-batch-flip-label").classList.toggle("hidden", v !== "statement");
+		$("in-batch-send").textContent = v === "statement" ? "Stage them" : v === "bill" || v === "receipt" || v === "vendor_statement" ? "Read them" : v === "docwiki" ? "Send to DocWiki" : "Send";
+	}
+
+	/** Runs one action over the ticked files, shows what happened, keeps ticked what wasn't done. */
+	async function batch(fn, words) {
+		const sel = pickedFiles();
+		if (!sel.length || batchBusy) return;
+		batchBusy = true;
+		syncBatch();
+		const msg = $("in-batch-msg");
+		try {
+			const r = await Batch.run(sel, fn, (i, n) => { msg.textContent = i < n ? `${words.doing} ${i + 1} of ${n}…` : ""; });
+			for (const f of r.done) picked.delete(f.id);
+			toast(Batch.summary(r, { noun: "file", did: words.did, name: (f) => f.name }), r.failed.length > 0);
+		} finally {
+			batchBusy = false;
+			msg.textContent = "";
+			loadCount();
+			await load().catch(fail);
+		}
+	}
+	const stopIfAi = (e) => { if (e?.status === 403 || (e?.status === 409 && /LLM|AI/i.test(e.message))) e.stop = true; throw e; };
+
+	async function batchSend() {
+		const v = $("in-batch-dest").value;
+		if (!v) return;
+		const account = $("in-batch-account").value;
+		const n = picked.size;
+		if (v === "statement" && !account) return toast("Choose the bank or card account the statements are for.", true);
+		if (v === "docwiki" && !confirm(`Send ${Batch.plural(n, "file")} to DocWiki and delete ${n === 1 ? "it" : "them"} from Ledger? Nothing is kept here.`)) return;
+		const flip = $("in-batch-flip").checked;
+		const similar = "it looks like one already here: send it by itself";
+		await batch(async (f) => {
+			if (v === "statement") {
+				const r = await api(`/inbox/${f.id}/statement`, { method: "POST", body: JSON.stringify({ account_code: account, flip_signs: flip, date_order: "auto", check_similar: true }) });
+				return r.similar ? { skipped: similar } : r;
+			}
+			if (v === "bill" || v === "receipt" || v === "vendor_statement") {
+				const r = await api(`/inbox/${f.id}/bill`, { method: "POST", body: JSON.stringify({ kind: v, check_similar: true }) }).catch(stopIfAi);
+				return r.similar ? { skipped: similar } : r;
+			}
+			if (v === "docwiki") return toDocwiki(f);
+			if (v.startsWith("mod:")) {
+				const [, to, kind] = v.split(":");
+				return api(`/inbox/${f.id}/handoff`, { method: "POST", body: JSON.stringify({ to, kind, ...(kind === "statement" && account ? { account_code: account } : {}) }) });
+			}
+			if (v.startsWith("doc:")) {
+				const kind = v.slice(4);
+				return api(`/inbox/${f.id}/file-as`, { method: "POST", body: JSON.stringify({ kind, ...(kind === "statement" && account ? { account_code: account } : {}) }) });
+			}
+			throw new Error("can't be sent there together");
+		}, {
+			doing: v === "bill" || v === "receipt" || v === "vendor_statement" ? "Reading" : "Sending",
+			did: v === "statement" ? "staged on the Statements tab" : v === "bill" ? "read: check them on the Bills tab, then approve" : v === "receipt" ? "read: check them on the Receipts tab, then approve" : v === "vendor_statement" ? "kept as vendor statements on the Statements tab" : v === "docwiki" ? "sent to DocWiki" : "sent",
+		});
+	}
+
+	async function batchDelete() {
+		const sel = pickedFiles();
+		if (!sel.length) return;
+		const n = sel.length;
+		const q = me?.root
+			? `Root mode: delete ${Batch.plural(n, "file")} from the inbox? They can be put back from Ledger's Root log; their documents stay.`
+			: `Delete ${Batch.plural(n, "file")}? Each one's document in Ledger's Documents goes with it.${sel.some((f) => f.learnable) ? "\n\nFiles from email are just deleted: the email check learns nothing. To teach it to skip a sender, delete that file by itself." : ""}`;
+		if (!confirm(q)) return;
+		await batch((f) => removeFile(f), { doing: "Deleting", did: "deleted" });
+	}
+
 	/** Wires the tab's fixed controls; called once by the page. */
 	function init() {
-		$("in-filter").onchange = () => { openId = null; load().catch(fail); };
+		$("in-pick-all").onchange = (e) => {
+			if (e.target.checked) for (const f of files) picked.add(f.id);
+			else picked.clear();
+			render();
+		};
+		$("in-batch-dest").onchange = syncBatchDest;
+		$("in-batch-send").onclick = () => batchSend().catch(fail);
+		$("in-batch-archive").onclick = () => batch((f) => f.status === "archived" ? { skipped: "archived already" } : api(`/inbox/${f.id}`, { method: "PATCH", body: JSON.stringify({ status: "archived" }) }), { doing: "Archiving", did: "archived" }).catch(fail);
+		$("in-batch-unarchive").onclick = () => batch((f) => f.status !== "archived" ? { skipped: "not archived" } : api(`/inbox/${f.id}`, { method: "PATCH", body: JSON.stringify({ status: "new" }) }), { doing: "Moving", did: "back in the inbox" }).catch(fail);
+		$("in-batch-download").onclick = async () => {
+			for (const f of pickedFiles()) {
+				if (f.missing || !f.url) continue;
+				download(f);
+				await new Promise((r) => setTimeout(r, 300)); // browsers drop downloads started all at once
+			}
+		};
+		$("in-batch-delete").onclick = () => batchDelete().catch(fail);
+		$("in-filter").onchange = () => { openId = null; picked.clear(); load().catch(fail); };
 		$("in-get-ext").onclick = () => $("in-ext").classList.toggle("hidden");
 		$("in-ext-url").textContent = location.origin;
 		$("in-dl-ext").onclick = downloadExtension;

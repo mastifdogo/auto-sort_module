@@ -210,6 +210,15 @@ module). The document stays only when the file was sent on or filed (then it is 
 organization's documents) or a bill or statement here still uses it. A deleted file is not
 offered again as one of Import's to take over.
 
+**Several files at once:** tick them (or *Select all*) and a bar above the list sends, archives,
+downloads or deletes them together. *Make them* offers only what every ticked file can be (a
+statement, a bill, a receipt, a vendor statement, another module, Ledger's Documents, DocWiki);
+statements need the bank or card account, the same for all. Each file goes the way its own Send
+would, one after another. A file that looks like a statement or bill already here is left ticked
+for you to send by itself, where its panel asks what it is; nothing is added twice. *Extract data*
+and *Ledger's CSV files* stay one file at a time. Delete asks first; files from email are just
+deleted (to teach the email check to skip a sender, delete that file by itself).
+
 Uploads from the page, the extension and the phone app arrive in pieces of 512 KB (Ledger takes
 requests up to 1 MB). The pieces wait in temporary files on the server until the last one is in;
 then the file is filed in Documents and the temporary files are deleted. An upload that is never
@@ -676,6 +685,11 @@ modules (Ledger's file exchange), or by hand. Ledger's LLM API reads the vendor,
 dates, amount and a suggested account (PDFs need a connection for images that reads PDFs; photos any
 connection for images). Repeats of a bill that's already listed (same vendor and invoice number, or
 same amount and due date) are refused.
+
+**Several at once:** tick bills or receipts (or *Select all*) and approve, mark paid, reopen,
+ignore or delete them together. Each button acts only on the ticked ones it would be shown for on
+the bill itself (the number in brackets says how many), through the same route, so anything a
+bill doesn't allow is refused and named. Approve, Mark paid and Delete ask first.
 
 **Approved bills go to Ledger's Bills page** (Ledger 0.39.0 and later). Approve enters the bill there
 (`ctx.bills.create`): Ledger posts it (its lines debited, the vendor's own account under accounts
@@ -1280,6 +1294,12 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.40.0:** **Tick several items and act on them together.** On the Inbox tab, tick files (or
+  *Select all*) to send them on (as statements, bills, receipts, vendor statements, to another
+  module, to Ledger's Documents or to DocWiki), archive, download or delete them in one go. On the
+  Bills and Receipts tabs, tick them to approve, mark paid, reopen, ignore or delete them. Each item
+  goes through its own route, one after another; what was refused is listed by name and stays
+  ticked. Deleting asks first. Only the page changed (`ui/batch.js`).
 - **0.39.0:** **Several scans, photos or pictures in one file.** On the Scan tab, *Pages for one
   file* now works on a computer too and takes pages from the network scanner (*Add to the pages
   below*), photos and pictures in any mix, with pages moved or removed before they are saved as one

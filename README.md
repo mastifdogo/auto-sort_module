@@ -1294,6 +1294,16 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.41.0:** **Email files that lost their file are fetched again from the mailbox.** After a
+  server is moved without Ledger's data share, or books are restored from a dump file (tables
+  only), imported emails' files show as missing. At startup, then once a day for those still
+  missing, and with *Fetch again from email* on a missing file in the Inbox, the module opens the
+  email each file came from, finds the attachment (or the saved email) with exactly the same bytes
+  and puts it back; bills and statements made from it get their file again. On a Ledger that can
+  put a file back into its document, nothing else changes; on an older one a document this module
+  filed is replaced and everything that used it (and the bill on Ledger's Bills page) follows. A
+  file that can't be found says why in the Inbox, and the dashboard counts them. Nothing is posted
+  and no AI is asked.
 - **0.40.0:** **Tick several items and act on them together.** On the Inbox tab, tick files (or
   *Select all*) to send them on (as statements, bills, receipts, vendor statements, to another
   module, to Ledger's Documents or to DocWiki), archive, download or delete them in one go. On the

@@ -231,6 +231,16 @@ Extract data and hand-offs to other modules.
 - Restores (Ledger 0.14.0) can leave rows whose document's file is gone:
   `files.readBillFile()` / `readStatementFile()` return null, `billFileUrl()`
   null, and the inbox marks the row `missing` (its routes answer 410).
+- **Missing email files are fetched again** (0.41.0, `lib/refetch.mjs`, wired in lib/mail.mjs,
+  migration 034): inbox rows from email (`mail_uid`) whose document can't be read are matched by
+  sha256 against the message's attachments (or `ctx.mail.raw` for an .eml) and filed with
+  `ensure` again. A Ledger with `refillDocument` (in `ensureDocument`) writes the file back into the
+  same document; on one without it a document this module filed is removed and filed again, and
+  `refetchDb().remap()` moves `inbox_files`, `bill_documents`, `statement_files`, `received_files`
+  and the Ledger bill (`ctx.bills.update({ document_id })`) to the new id. Never take bytes that
+  aren't the same sha256. Runs at startup (every email file), daily (only `file_missing_since`
+  rows), and `POST /missing-files/refetch`; `GET /missing-files` lists them. Routes are not under
+  `/inbox/…` because `GET /inbox/:id` is registered first. Tests: test/refetch.test.mjs.
 - **Payables: each vendor's own account** (0.28.0, Ledger 0.31.0, feature-detected:
   `tags.ownAccounts` = `typeof ctx.entities?.account === "function"`, so `"ledger"` stays
   lower; pure helpers in `lib/payables.mjs`). How a bill is tracked:

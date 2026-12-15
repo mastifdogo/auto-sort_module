@@ -224,9 +224,24 @@ const Inbox = (() => {
 		const drop = () => removeFile(f).then(load, fail);
 		if (f.missing) {
 			// Removed on Ledger's Documents page, or after a restore from a dump file, which brings back only the tables.
+			const fromEmail = f.origin === "email" && f.mail_uid;
+			const refetchAll = async () => {
+				try {
+					await api("/missing-files/refetch", { method: "POST", body: "{}" });
+					toast("Looking for missing files in the mailbox…");
+					// It runs in the background; look again in a moment.
+					setTimeout(() => load().catch(fail), 8000);
+				} catch (err) {
+					fail(err);
+				}
+			};
 			return el("div", {},
-				el("div", { class: "small bad" }, "The file itself is missing (removed on Ledger's Documents page, or a restore from a dump file, which brings back only the list). Delete it here, or restore a full backup."),
-				el("div", { class: "actions" }, b("Delete", () => confirm(`Delete ${f.name} from the list?`) && drop(), "btn danger")));
+				el("div", { class: "small bad" }, fromEmail
+					? `The file itself is missing (the server was moved without its files, or restored from a dump file). It is fetched again from its email by itself${f.refetch_note ? `; last try: ${f.refetch_note}` : ""}.`
+					: "The file itself is missing (removed on Ledger's Documents page, or a restore from a dump file, which brings back only the list). Delete it here, or restore a full backup."),
+				el("div", { class: "actions" },
+					fromEmail && me?.role !== "viewer" ? b("Fetch again from email", refetchAll, "btn primary") : null,
+					b("Delete", () => confirm(`Delete ${f.name} from the list?`) && drop(), "btn danger")));
 		}
 		const viewer = me?.role === "viewer";
 		return el("div", { class: "actions" },

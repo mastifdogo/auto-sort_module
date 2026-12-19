@@ -570,6 +570,12 @@ chose for the merged one. **Not duplicates** is remembered. Merged rows show und
 duplicates* on their statement, with **Unmerge**. While there are any, Ledger's dashboard has a
 to-do.
 
+**Merge every match at _N_ % or more** (90 % unless changed, 60 to 99) merges, after you confirm,
+every *Uploaded twice?* and *Already in the journal?* on the list that is at least that alike, as
+their **Merge** buttons would. *Posted twice?* pairs and bills found in the journal are left for
+you. The button says how many it will merge; the list is looked at again on the server first, and
+a row that changed meanwhile is left alone. Each merged row can still be unmerged.
+
 ## New accounts
 
 If none of your accounts fits a transaction, the AI can answer "new account" with a name and type
@@ -1053,6 +1059,7 @@ All routes are under `/api/v1/m/categorizer` and use your Ledger login.
 | `POST` | `/transactions/:id/not-paying` | the row doesn't pay the tagged entry it was offered (not offered again) |
 | `GET` | `/duplicates` | likely duplicates: `{pairs: [{keep, merge, score}], entries: [{merge, entry, score}], count}` |
 | `POST` | `/duplicates/merge` | `{merge_id, keep_id}` or `{merge_id, entry_id}`: the merged row is never posted |
+| `POST` | `/duplicates/merge-all` | `{min_score, period?}` (0.6 to 0.99): merge every pair and journal match listed at that score or more (not *Posted twice?*) → `{merged, skipped, left}` |
 | `POST` | `/duplicates/dismiss` | `{tx_id, other_id}` or `{tx_id, entry_id}`: not duplicates |
 | `POST` | `/transactions/:id/unmerge` | a merged row back to review |
 | `POST` | `/accounts` | `{code, name, type, currency?, description?, transaction_ids?, proposal?}`: create an account in Ledger and book those rows (or every row the AI proposed it for) to it |
@@ -1294,6 +1301,10 @@ inside the module and is downloaded from the Inbox tab.
 
 ## Changes
 
+- **0.42.0:** **Merge every duplicate at a chosen % or more.** The Duplicates tab has *Merge every
+  match at N % or more* (90 % to start): one click merges all the *Uploaded twice?* and *Already
+  in the journal?* matches that alike, after you confirm. *Posted twice?* pairs and bills in the
+  journal are still yours to decide one by one. `POST /duplicates/merge-all`.
 - **0.41.0:** **Email files that lost their file are fetched again from the mailbox.** After a
   server is moved without Ledger's data share, or books are restored from a dump file (tables
   only), imported emails' files show as missing. At startup, then once a day for those still

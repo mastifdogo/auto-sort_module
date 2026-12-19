@@ -591,4 +591,8 @@ Extract data and hand-offs to other modules.
 - Duplicates: `lib/duplicates.mjs` (pure scoring and pairing, unit-tested)
   and `lib/duplicate-routes.mjs`. A merged row has status `merged` and is
   never posted; `not_duplicates` remembers dismissed pairs.
+  **Merge in bulk** (0.42.0): `POST /duplicates/merge-all {min_score, period?}` scans again and
+  runs `merge(…, batch)` for each pair (not `both_posted`) and journal match at that score or
+  more, then `settle()` once (requeue, autoMatch, transfers, notices); 404/409 rows are skipped.
+  The page's control is `#dup-bulk` (`syncDupBulk()`), hidden for viewers.
 - The sidebar icon is drawn (`nav.icon.path`, a robot head).

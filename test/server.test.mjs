@@ -205,3 +205,33 @@ test("the bill page saves with one request (Mark paid, Ignore, Reopen and Save u
 	assert.deepEqual(calls, ["PATCH /bills/1", "PATCH /bills/1", "POST /bills/1/approve"]);
 	assert.deepEqual(errors, []);
 });
+
+test("merge-all merges only the matches at the chosen score or more", async () => {
+	const tx = (id, statement_id, date, description, status = "new") => ({
+		id: BigInt(id), statement_id: BigInt(statement_id), filename: `s${statement_id}.csv`, account_code: "1000", date, description, memo: "",
+		amount_cents: -2000n, status, chosen_code: null, category: null, bill_id: null, transfer_tx_id: null, transfer_entry_id: null,
+		journal_entry_id: status === "posted" ? 50n : null, lo: "2026-06-01", hi: "2026-06-30",
+	});
+	const rows = [
+		tx(1, 1, "2026-06-10", "METRO STORE 123"), tx(2, 2, "2026-06-10", "METRO STORE 123"), // 99% alike
+		tx(3, 1, "2026-06-12", "SHELL GAS STATION"), tx(4, 2, "2026-06-13", "SHELL CANADA"), // under 90%
+	];
+	const merged = [];
+	const { call } = await start({
+		answers: [
+			NO_MATCHES_LEFT,
+			[/WITH w AS/, () => rows],
+			[/FROM mod_categorizer\.not_duplicates/, () => []],
+			[/FROM mod_categorizer\.duplicate_skips/, () => []],
+			[/FROM mod_categorizer\.transactions t JOIN mod_categorizer\.statements s ON s\.id = t\.statement_id WHERE t\.id = \$1/, (_, [id]) => rows.filter((r) => String(r.id) === id && !merged.includes(id)).map((r) => ({ ...r, duplicate_entry_id: null }))],
+			[/SET status = 'merged'/, (_, [id]) => { merged.push(String(id)); return { rows: [], rowCount: 1 }; }],
+		],
+	});
+	await assert.rejects(call("POST /duplicates/merge-all", { body: { min_score: 0.5 } }), { status: 422 });
+	await assert.rejects(call("POST /duplicates/merge-all", { body: { min_score: 0.9, period: "decade" } }), { status: 422 });
+	const r = await call("POST /duplicates/merge-all", { body: { min_score: 0.9 } });
+	assert.equal(r.merged, 1);
+	assert.equal(r.skipped, 0);
+	assert.equal(merged.length, 1);
+	assert.ok(["1", "2"].includes(merged[0]));
+});

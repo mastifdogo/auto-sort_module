@@ -573,6 +573,13 @@
 		<button class="btn" id="dup-skipped-btn" title="Entries you skipped; bring any of them back">Skipped</button>
 		<span id="dup-status" class="muted small"></span>
 	</div>
+	<div class="panel row" id="dup-bulk">
+		<label class="inline">Merge every match at
+			<input type="number" id="dup-min" min="60" max="99" step="1" value="90" style="width:4.5rem" aria-label="Lowest match to merge, in percent"> % or more
+		</label>
+		<button class="btn" id="dup-merge-all">Merge them</button>
+		<span id="dup-bulk-note" class="muted small"></span>
+	</div>
 	<div id="dup-skipped" class="hidden"></div>
 	<div id="dup-list"></div>
 </section>
@@ -2684,6 +2691,34 @@
 	// ---------------------------------------------------------------- duplicates
 	$("dup-recheck").onclick = () => { $("dup-status").textContent = "Checking…"; loadDuplicates().catch(fail); };
 	$("dup-period").onchange = () => loadDuplicates().catch(fail);
+	// Merge in bulk: every "Uploaded twice?" and "Already in the journal?" at the chosen % or more,
+	// as their Merge buttons would. Pairs posted twice and bills found in the journal are left alone.
+	let dupShown = { pairs: [], entries: [] };
+	const dupMin = () => Math.min(99, Math.max(60, Math.round(Number($("dup-min").value) || 90)));
+	const dupBulkCount = () => {
+		const min = dupMin() / 100;
+		return dupShown.pairs.filter((p) => !p.both_posted && p.score >= min).length + dupShown.entries.filter((p) => p.score >= min).length;
+	};
+	function syncDupBulk() {
+		const n = dupBulkCount();
+		$("dup-merge-all").disabled = n === 0;
+		$("dup-merge-all").textContent = n ? `Merge ${n}` : "Merge them";
+		$("dup-bulk-note").textContent = n ? "" : "Nothing on the list is that alike.";
+	}
+	$("dup-min").oninput = syncDupBulk;
+	$("dup-merge-all").onclick = async () => {
+		const n = dupBulkCount();
+		const pct = dupMin();
+		if (!n || !confirm(`Merge ${n} match${n === 1 ? "" : "es"} that are ${pct}% alike or more? The copies won't be posted; each can be unmerged from its statement (Show: Merged duplicates).`)) return;
+		const btn = $("dup-merge-all");
+		btn.disabled = true;
+		btn.textContent = "Merging…";
+		try {
+			const r = await api("/duplicates/merge-all", { method: "POST", body: JSON.stringify({ min_score: pct / 100, period: $("dup-period").value || undefined }) });
+			toast(`Merged ${r.merged}${r.skipped ? `; ${r.skipped} had changed and ${r.skipped === 1 ? "was" : "were"} left` : ""}.`);
+		} catch (e) { fail(e); }
+		await loadDuplicates().catch(fail);
+	};
 	function setDupCount(n) {
 		$("dup-count").textContent = String(n);
 		$("dup-count").classList.toggle("hidden", !n);
@@ -2755,6 +2790,9 @@
 		const period = $("dup-period").value;
 		const [d, jm] = await Promise.all([api(`/duplicates${period ? `?period=${period}` : ""}`), api("/journal-matches")]);
 		if (!period) setDupCount(d.count + jm.data.length);
+		dupShown = d;
+		$("dup-bulk").classList.toggle("hidden", role === "viewer" || d.pairs.length + d.entries.length === 0);
+		syncDupBulk();
 		$("dup-status").textContent = d.range ? `Checked ${d.range.from} to ${d.range.to}: ${d.pairs.length} pair${d.pairs.length === 1 ? "" : "s"}, ${d.entries.length} already in the journal.` : "";
 		const items = [
 			...d.pairs.map((p) => el("div", { class: "panel" },
